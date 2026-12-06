@@ -909,7 +909,7 @@ fun AuthModalSheet(
 
         if (isOffline) {
             OrderInfoNoteBox(
-                text = "Sin conexión activa. Activa En línea en la barra superior para autenticarte o registrarte.",
+                text = "Sin conexión a internet. Verifica tu conexión para autenticarte o registrarte.",
                 containerColor = KarsysSurfaceSecondarySoft,
                 borderColor = KarsysBorderSecondary,
                 textColor = KarsysBurgundy

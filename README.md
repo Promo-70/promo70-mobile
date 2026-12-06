@@ -27,7 +27,7 @@ Aplicación móvil Android nativa para clientes de **Karsys Motriz** (*"Su aliad
 3. **Asistente IA Multimodal (`RN-03`, `RNF-09`):**
    - Simulación interactiva de consulta por **Voz** y reconocimiento por **Foto de pieza**, con indicadores de confianza (`% match`), advertencia preventiva en rango `[0.50, 0.70)`, cita de fuente y degradación limpia cuando no hay red (`[IA-001]`).
 4. **Continuidad Sin Conexión e Idempotencia (`RN-17`, `RNF-01`, `RNF-04`):**
-   - Barra superior de simulación (`En línea`, `Sin conexión`, `Reconectar (Conflicto)`).
-   - Encolamiento local de pedidos como `Pendiente de envío` con identificador **`UUIDv7`** (`UuidV7Generator`) y conciliación automática a `Unidades reservadas` o `En revisión por cambio` (`[SE-002]`).
+   - Detección real de conectividad mediante `ConnectivityManager` (`AndroidNetworkConnectivityObserver`) y estado del servidor (`/ready`).
+   - Encolamiento local de pedidos como `Pendiente de envío` con identificador **`UUIDv7`** (`UuidV7Generator`) y sincronización automática idempotente contra el backend GraphQL (`Unidades reservadas` o `En revisión por cambio` `[SE-002]` ante conflictos reales).
 5. **Flujo Completo de 4 Pestañas + Auth Gate:**
    - **Catálogo**, **Mis Vehículos**, **Repetir** (recompra rápida en un toque) y **Pedidos** (con badge de atención y cancelación), incluyendo perfiles rápidos de demostración (*María Gómez · Particular* y *Taller Mecánico Carlos · Flota*).

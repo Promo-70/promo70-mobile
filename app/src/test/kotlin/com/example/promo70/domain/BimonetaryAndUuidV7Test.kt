@@ -31,7 +31,7 @@ class BimonetaryAndUuidV7Test {
         assertEquals("87.50", total)
         assertEquals("87,50 USD", BimonetaryCalculator.formatUsd(total))
         assertEquals("46,80", BimonetaryCalculator.formatBcvRate(BimonetaryCalculator.RATE_BCV_BASE))
-        assertEquals("48,20", BimonetaryCalculator.formatBcvRate(BimonetaryCalculator.RATE_BCV_CONFLICT))
+        assertEquals("48,20", BimonetaryCalculator.formatBcvRate("48.200000"))
     }
 
     @Test

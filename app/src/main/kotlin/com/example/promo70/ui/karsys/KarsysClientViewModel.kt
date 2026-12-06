@@ -20,7 +20,6 @@ import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
-import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
@@ -36,6 +35,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
  */
 class KarsysClientViewModel(
     private val repository: KarsysClientRepository = DefaultKarsysClientRepository(),
-    private val syncDelayMillis: Long = DEFAULT_SYNC_DELAY_MILLIS,
+    private val connectivityFlow: Flow<Boolean>? = null,
     private val assistantAnalyzeDelayMillis: Long = DEFAULT_ASSISTANT_ANALYZE_MILLIS,
     private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS
 ) : ViewModel() {
@@ -72,8 +72,18 @@ class KarsysClientViewModel(
     private var vehicleSearchJob: Job? = null
 
     init {
+        observeDeviceConnectivity()
         loadServerUrlAndBootstrap()
         restoreSessionIfAvailable()
+    }
+
+    private fun observeDeviceConnectivity() {
+        val flow = connectivityFlow ?: return
+        viewModelScope.launch {
+            flow.collect { connected ->
+                onConnectivityChanged(connected)
+            }
+        }
     }
 
     private fun loadServerUrlAndBootstrap() {
@@ -98,10 +108,12 @@ class KarsysClientViewModel(
                         determinantVariableName = cat.determinantVariableName
                     )
                 }
+                val syncTime = SimpleDateFormat("HH:mm", Locale.US).format(Date())
                 _uiState.update { state ->
                     state.copy(
                         isLoadingCatalog = false,
                         serverReachable = true,
+                        lastSyncedAtLabel = syncTime,
                         partsCatalog = bootstrap.parts.ifEmpty { state.partsCatalog },
                         vehicleCatalog = bootstrap.vehicleSpecs.ifEmpty { state.vehicleCatalog },
                         backendCategories = mappedCategories,
@@ -229,67 +241,76 @@ class KarsysClientViewModel(
                 )
             }
             if (reachable) {
-                refreshBackendBootstrap()
+                syncPendingOrdersAndRefresh()
             }
         }
     }
 
     // =========================================================================
-    // Simulación de Conectividad y Sincronización Idempotente (RN-17, RNF-04)
+    // Conectividad Real del Dispositivo y Sincronización Idempotente (RN-17, RNF-04)
     // =========================================================================
 
-    fun simulateNetwork(mode: NetworkSimulationMode) {
-        if (mode == NetworkSimulationMode.OFFLINE) {
-            _uiState.update {
-                it.copy(
-                    networkMode = NetworkSimulationMode.OFFLINE,
-                    currentBcvRate = BimonetaryCalculator.RATE_BCV_BASE,
-                    toastMessage = "Modo sin conexión activado"
-                )
+    fun onConnectivityChanged(isConnected: Boolean) {
+        val wasConnected = _uiState.value.isNetworkConnected
+        if (!isConnected) {
+            if (wasConnected) {
+                _uiState.update {
+                    it.copy(
+                        isNetworkConnected = false,
+                        serverReachable = false,
+                        toastMessage = "Sin conexión a internet"
+                    )
+                }
             }
             return
         }
 
-        viewModelScope.launch {
-            val currentState = _uiState.value
-            val hasOrdersToSync = !currentState.isGuest && currentState.orders.any { order ->
-                order.status == OrderSyncStatus.PENDING_OFFLINE ||
-                    order.status == OrderSyncStatus.PENDING_CONFLICT ||
-                    (mode == NetworkSimulationMode.ONLINE_CONFLICT && order.status == OrderSyncStatus.RESERVED)
-            }
-
-            if (hasOrdersToSync && syncDelayMillis > 0L) {
-                _uiState.update { it.copy(isSyncingOrders = true) }
-                delay(syncDelayMillis)
-            }
-
-            when (mode) {
-                NetworkSimulationMode.ONLINE_OK -> reconcileOnlineOk()
-                NetworkSimulationMode.ONLINE_CONFLICT -> reconcileOnlineConflict()
-                NetworkSimulationMode.OFFLINE -> Unit
+        _uiState.update { it.copy(isNetworkConnected = true) }
+        val hasPending = !_uiState.value.isGuest && _uiState.value.orders.any {
+            it.status == OrderSyncStatus.PENDING_OFFLINE
+        }
+        if (!wasConnected || hasPending) {
+            viewModelScope.launch {
+                syncPendingOrdersAndRefresh()
             }
         }
     }
 
-    private suspend fun reconcileOnlineOk() {
+    suspend fun syncPendingOrdersAndRefresh() {
         val currentState = _uiState.value
+        if (!currentState.isNetworkConnected) return
+
+        val hasOrdersToSync = !currentState.isGuest && currentState.orders.any {
+            it.status == OrderSyncStatus.PENDING_OFFLINE
+        }
+        if (hasOrdersToSync) {
+            _uiState.update { it.copy(isSyncingOrders = true) }
+        }
+
         val bootstrapResult = repository.fetchRemoteBootstrap()
         val remoteBootstrap = bootstrapResult.getOrNull()
         val remoteAvailable = remoteBootstrap != null
         val activeParts = remoteBootstrap?.parts?.ifEmpty { currentState.partsCatalog } ?: currentState.partsCatalog
+        val mappedCategories = remoteBootstrap?.categories?.map { cat ->
+            BackendCategoryRef(
+                id = cat.id,
+                name = cat.name,
+                slug = cat.slug,
+                determinantVariableName = cat.determinantVariableName
+            )
+        }
         val backendIdMap = buildProductBackendIdMap(activeParts)
 
         var syncedCount = 0
         var conflictDetected = false
-        val updatedOrders = if (currentState.isGuest) {
-            currentState.orders
+        val latestState = _uiState.value
+        val updatedOrders = if (latestState.isGuest || !hasOrdersToSync) {
+            latestState.orders
         } else {
-            val customer = currentState.customer
-            currentState.orders.map { order ->
-                if (order.status == OrderSyncStatus.PENDING_OFFLINE ||
-                    order.status == OrderSyncStatus.PENDING_CONFLICT
-                ) {
-                    if (remoteAvailable && customer != null) {
+            val customer = latestState.customer
+            latestState.orders.map { order ->
+                if (order.status == OrderSyncStatus.PENDING_OFFLINE && customer != null) {
+                    if (remoteAvailable) {
                         val syncRes = repository.syncOrderToBackend(customer, order, backendIdMap)
                         syncRes.fold(
                             onSuccess = { syncedOrder ->
@@ -310,13 +331,7 @@ class KarsysClientViewModel(
                             }
                         )
                     } else {
-                        syncedCount += 1
-                        order.copy(
-                            status = OrderSyncStatus.RESERVED,
-                            rateSnapshot = BimonetaryCalculator.RATE_BCV_BASE,
-                            conflictCode = "",
-                            conflictReason = ""
-                        )
+                        order
                     }
                 } else {
                     order
@@ -324,62 +339,34 @@ class KarsysClientViewModel(
             }
         }
 
+        val syncTime = if (remoteAvailable) {
+            SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        } else {
+            latestState.lastSyncedAtLabel
+        }
+
         _uiState.update { state ->
             state.copy(
-                networkMode = NetworkSimulationMode.ONLINE_OK,
                 isSyncingOrders = false,
-                serverReachable = if (remoteAvailable) true else state.serverReachable,
+                isLoadingCatalog = false,
+                serverReachable = remoteAvailable,
+                lastSyncedAtLabel = syncTime,
                 partsCatalog = activeParts,
                 vehicleCatalog = remoteBootstrap?.vehicleSpecs?.ifEmpty { state.vehicleCatalog } ?: state.vehicleCatalog,
-                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: BimonetaryCalculator.RATE_BCV_BASE,
+                backendCategories = mappedCategories ?: state.backendCategories,
+                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: state.currentBcvRate,
                 orders = updatedOrders,
                 activeTab = if (syncedCount > 0 || conflictDetected) KarsysBottomTab.ORDERS else state.activeTab,
                 toastMessage = when {
-                    conflictDetected -> "[${DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code}] Conflicto al sincronizar con el backend"
+                    conflictDetected -> "[${DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code}] Conflicto al sincronizar pedido con el servidor"
                     syncedCount > 0 -> "$syncedCount pedido(s) sincronizado(s)"
-                    else -> "En línea · Conexión activa"
+                    else -> state.toastMessage
                 }
             )
         }
-        persistCurrentCustomerWorkspace()
-    }
-
-    private suspend fun reconcileOnlineConflict() {
-        var affectedCount = 0
-        val conflictError = DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT
-        _uiState.update { state ->
-            val updatedOrders = if (state.isGuest) {
-                state.orders
-            } else {
-                state.orders.map { order ->
-                    if (order.status == OrderSyncStatus.PENDING_OFFLINE ||
-                        order.status == OrderSyncStatus.RESERVED
-                    ) {
-                        affectedCount += 1
-                        order.copy(
-                            status = OrderSyncStatus.PENDING_CONFLICT,
-                            conflictCode = conflictError.code,
-                            conflictReason = conflictError.defaultMessage
-                        )
-                    } else {
-                        order
-                    }
-                }
-            }
-            state.copy(
-                networkMode = NetworkSimulationMode.ONLINE_CONFLICT,
-                isSyncingOrders = false,
-                currentBcvRate = BimonetaryCalculator.RATE_BCV_CONFLICT,
-                orders = updatedOrders,
-                activeTab = if (affectedCount > 0) KarsysBottomTab.ORDERS else state.activeTab,
-                toastMessage = if (affectedCount > 0) {
-                    "[${conflictError.code}] Conflicto detectado al sincronizar pedido"
-                } else {
-                    "Tasa BCV actualizada a 48,20 Bs/$"
-                }
-            )
+        if (syncedCount > 0 || conflictDetected) {
+            persistCurrentCustomerWorkspace()
         }
-        persistCurrentCustomerWorkspace()
     }
 
     // =========================================================================
@@ -1430,7 +1417,6 @@ class KarsysClientViewModel(
     }
 
     companion object {
-        private const val DEFAULT_SYNC_DELAY_MILLIS = 750L
         private const val DEFAULT_ASSISTANT_ANALYZE_MILLIS = 750L
         private const val DEFAULT_SEARCH_DEBOUNCE_MILLIS = 300L
     }

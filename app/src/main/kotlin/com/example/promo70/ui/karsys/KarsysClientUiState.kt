@@ -8,7 +8,6 @@ import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
-import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
@@ -107,12 +106,13 @@ sealed interface KarsysActiveModal {
  * Estado inmutable de la interfaz de usuario para el flujo de clientes de Karsys Motriz (UDF).
  */
 data class KarsysClientUiState(
-    val networkMode: NetworkSimulationMode = NetworkSimulationMode.ONLINE_OK,
+    val isNetworkConnected: Boolean = true,
     val isSyncingOrders: Boolean = false,
     val isLoadingCatalog: Boolean = false,
     val isCheckingServer: Boolean = false,
     val serverBaseUrl: String = "http://10.0.2.2:3000",
     val serverReachable: Boolean? = null,
+    val lastSyncedAtLabel: String? = null,
     val activeTab: KarsysBottomTab = KarsysBottomTab.CATALOG,
     val currentBcvRate: String = BimonetaryCalculator.RATE_BCV_BASE,
     val customer: CustomerProfile? = null,
@@ -139,7 +139,7 @@ data class KarsysClientUiState(
     val toastMessage: String? = null
 ) {
     val isOffline: Boolean
-        get() = networkMode == NetworkSimulationMode.OFFLINE
+        get() = !isNetworkConnected
 
     val isGuest: Boolean
         get() = customer == null

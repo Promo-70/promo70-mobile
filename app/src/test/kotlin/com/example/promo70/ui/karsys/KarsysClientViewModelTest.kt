@@ -1,19 +1,25 @@
 package com.example.promo70.ui.karsys
 
+import com.example.promo70.data.remote.BcvRateContext
+import com.example.promo70.data.remote.KarsysGraphQlException
+import com.example.promo70.data.repository.BackendBootstrapData
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.InMemorySessionRepository
+import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
-import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.VehicleFilterSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -44,13 +50,15 @@ class KarsysClientViewModelTest {
     }
 
     private fun createViewModel(
-        sessionRepository: InMemorySessionRepository = InMemorySessionRepository()
+        sessionRepository: InMemorySessionRepository = InMemorySessionRepository(),
+        repository: KarsysClientRepository = DefaultKarsysClientRepository(sessionRepository = sessionRepository),
+        connectivityFlow: MutableStateFlow<Boolean>? = null
     ): KarsysClientViewModel {
-        val repository = DefaultKarsysClientRepository(sessionRepository = sessionRepository)
         return KarsysClientViewModel(
             repository = repository,
-            syncDelayMillis = 0L,
-            assistantAnalyzeDelayMillis = 0L
+            connectivityFlow = connectivityFlow,
+            assistantAnalyzeDelayMillis = 0L,
+            searchDebounceMillis = 0L
         )
     }
 
@@ -157,12 +165,51 @@ class KarsysClientViewModelTest {
     }
 
     @Test
-    fun offlineOrderQueueing_andReconciliationForOkAndConflictModes() = runTest {
-        val viewModel = createViewModel()
+    fun realConnectivityLossAndRecovery_queuesOfflineOrderAndSyncsOrFlagsRealConflict() = runTest {
+        var failSyncWithConflict = false
+        val delegate = DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository())
+        val fakeBackendRepo = object : KarsysClientRepository by delegate {
+            override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
+                return Result.success(
+                    BackendBootstrapData(
+                        bcvRate = BcvRateContext("1", "48.20", "1", "2", "2026-04-10"),
+                        parts = delegate.getPartsCatalog(),
+                        vehicleSpecs = delegate.getVehicleCatalog(),
+                        categories = emptyList()
+                    )
+                )
+            }
+
+            override suspend fun syncOrderToBackend(
+                profile: CustomerProfile,
+                order: SalesOrder,
+                productBackendIds: Map<String, String>
+            ): Result<SalesOrder> {
+                return if (failSyncWithConflict) {
+                    Result.failure(
+                        KarsysGraphQlException(
+                            message = "Stock insuficiente al sincronizar",
+                            code = "SE-002"
+                        )
+                    )
+                } else {
+                    Result.success(
+                        order.copy(
+                            backendId = "99",
+                            rateSnapshot = "48.20",
+                            status = OrderSyncStatus.RESERVED
+                        )
+                    )
+                }
+            }
+        }
+
+        val connectivity = MutableStateFlow(true)
+        val viewModel = createViewModel(repository = fakeBackendRepo, connectivityFlow = connectivity)
         viewModel.signInWithDemoProfile("particular")
 
-        // Pasar a modo OFFLINE y generar un pedido local
-        viewModel.simulateNetwork(NetworkSimulationMode.OFFLINE)
+        // Pérdida real de red del dispositivo -> pedido se encola como PENDING_OFFLINE
+        connectivity.value = false
         assertTrue(viewModel.uiState.value.isOffline)
 
         viewModel.addPartToCart("p-elantra-2")
@@ -172,20 +219,24 @@ class KarsysClientViewModelTest {
         assertEquals(OrderSyncStatus.PENDING_OFFLINE, offlineOrder.status)
         assertEquals(1, viewModel.uiState.value.ordersAttentionCount)
 
-        // Reconectar sin conflicto -> pasa a RESERVED
-        viewModel.simulateNetwork(NetworkSimulationMode.ONLINE_OK)
-        assertEquals(
-            OrderSyncStatus.RESERVED,
-            viewModel.uiState.value.orders.first().status
-        )
+        // Al recuperar conectividad -> sincronización automática exitosa contra el backend
+        connectivity.value = true
+        assertFalse(viewModel.uiState.value.isOffline)
+        assertEquals(OrderSyncStatus.RESERVED, viewModel.uiState.value.orders.first().status)
+        assertEquals("99", viewModel.uiState.value.orders.first().backendId)
         assertEquals(0, viewModel.uiState.value.ordersAttentionCount)
 
-        // Reconectar con conflicto (variación de stock / tasa BCV 48.20) -> PENDING_CONFLICT [SE-002]
-        viewModel.simulateNetwork(NetworkSimulationMode.ONLINE_CONFLICT)
+        // Si el backend devuelve error real GraphQL al reconectar -> PENDING_CONFLICT [SE-002]
+        failSyncWithConflict = true
+        connectivity.value = false
+        viewModel.addPartToCart("p-elantra-2")
+        viewModel.submitQuickOrder()
+        assertEquals(OrderSyncStatus.PENDING_OFFLINE, viewModel.uiState.value.orders.first().status)
+
+        connectivity.value = true
         val conflicted = viewModel.uiState.value.orders.first()
         assertEquals(OrderSyncStatus.PENDING_CONFLICT, conflicted.status)
         assertEquals("SE-002", conflicted.conflictCode)
-        assertEquals(BimonetaryCalculator.RATE_BCV_CONFLICT, viewModel.uiState.value.currentBcvRate)
         assertTrue(viewModel.uiState.value.ordersAttentionCount > 0)
     }
 

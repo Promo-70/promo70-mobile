@@ -17,7 +17,6 @@ import java.util.Locale
 object BimonetaryCalculator {
 
     const val RATE_BCV_BASE: String = "46.800000"
-    const val RATE_BCV_CONFLICT: String = "48.200000"
 
     private const val MONETARY_SCALE = 2
     private const val RATE_SCALE = 6

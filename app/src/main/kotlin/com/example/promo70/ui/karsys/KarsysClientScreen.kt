@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.promo70.data.local.datastore.authSessionDataStore
 import com.example.promo70.data.local.datastore.userPreferencesDataStore
+import com.example.promo70.data.remote.AndroidNetworkConnectivityObserver
 import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
@@ -43,7 +44,6 @@ import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.DeliveryMode
-import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.PartCategory
 import com.example.promo70.ui.karsys.components.AccountProfileModalSheet
 import com.example.promo70.ui.karsys.components.ActiveVehicleFilterCard
@@ -56,7 +56,6 @@ import com.example.promo70.ui.karsys.components.DashedEmptyStateCard
 import com.example.promo70.ui.karsys.components.FloatingQuickCartBar
 import com.example.promo70.ui.karsys.components.KarsysBottomNavigationBar
 import com.example.promo70.ui.karsys.components.KarsysBrandHeader
-import com.example.promo70.ui.karsys.components.KarsysSimulationTopBar
 import com.example.promo70.ui.karsys.components.KarsysStatusAndBcvStrip
 import com.example.promo70.ui.karsys.components.OrdersTabContent
 import com.example.promo70.ui.karsys.components.PartCatalogCard
@@ -92,7 +91,11 @@ fun KarsysClientScreen(
             preferencesDataStore = appContext.userPreferencesDataStore,
             remoteDataSource = KarsysRemoteDataSource()
         )
-        KarsysClientViewModel(repository = clientRepo)
+        val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
+        KarsysClientViewModel(
+            repository = clientRepo,
+            connectivityFlow = connectivityObserver.isConnectedFlow
+        )
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -106,7 +109,6 @@ fun KarsysClientScreen(
 
     KarsysClientScreenContent(
         uiState = uiState,
-        onSimulateNetwork = viewModel::simulateNetwork,
         onAccountHeaderClick = viewModel::onHeaderAccountClick,
         onSelectTab = viewModel::selectTab,
         onOpenVehiclePicker = viewModel::openVehiclePickerModal,
@@ -157,7 +159,6 @@ fun KarsysClientScreen(
 @Composable
 fun KarsysClientScreenContent(
     uiState: KarsysClientUiState,
-    onSimulateNetwork: (NetworkSimulationMode) -> Unit,
     onAccountHeaderClick: () -> Unit,
     onSelectTab: (KarsysBottomTab) -> Unit,
     onOpenVehiclePicker: () -> Unit,
@@ -216,12 +217,6 @@ fun KarsysClientScreenContent(
         containerColor = KarsysSurfaceApp,
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                KarsysSimulationTopBar(
-                    networkMode = uiState.networkMode,
-                    onSelectMode = onSimulateNetwork,
-                    serverReachable = uiState.serverReachable,
-                    onOpenServerConfig = onOpenServerConfig
-                )
                 KarsysBrandHeader(
                     customer = uiState.customer,
                     onAccountClick = onAccountHeaderClick
@@ -229,7 +224,9 @@ fun KarsysClientScreenContent(
                 KarsysStatusAndBcvStrip(
                     isOffline = uiState.isOffline,
                     bcvRate = uiState.currentBcvRate,
-                    serverReachable = uiState.serverReachable
+                    serverReachable = uiState.serverReachable,
+                    lastSyncedAtLabel = uiState.lastSyncedAtLabel,
+                    onStatusClick = onOpenServerConfig
                 )
             }
         },
@@ -536,7 +533,6 @@ fun KarsysClientCatalogPreview() {
             uiState = KarsysClientUiState(
                 partsCatalog = KarsysSyntheticCatalog.partsCatalog
             ),
-            onSimulateNetwork = {},
             onAccountHeaderClick = {},
             onSelectTab = {},
             onOpenVehiclePicker = {},
