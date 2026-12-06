@@ -87,23 +87,29 @@ fun PartTechnicalArtwork(
     part: PartItem,
     modifier: Modifier = Modifier
 ) {
+    val normalizedName = part.name.lowercase()
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             when {
-                part.category == PartCategory.BRAKES -> drawBrakeDiscAndPads()
-                part.id == "p-corolla-2" -> drawSparkPlugsSet()
-                part.id == "p-aveo-3" -> drawWaterPump()
+                part.category == PartCategory.BRAKES ||
+                    normalizedName.contains("freno") ||
+                    normalizedName.contains("pastilla") ||
+                    normalizedName.contains("disco") -> drawBrakeDiscAndPads()
+                part.id == "p-corolla-2" || normalizedName.contains("buj") -> drawSparkPlugsSet()
+                part.id == "p-aveo-3" || normalizedName.contains("bomba") -> drawWaterPump()
+                part.id == "p-elantra-2" || normalizedName.contains("filtro de aire") -> drawPanelAirFilter()
+                part.category == PartCategory.FILTERS || normalizedName.contains("filtro") -> drawOilFilterCanister()
                 part.category == PartCategory.ENGINE -> drawTimingBeltKit()
-                part.id == "p-elantra-2" -> drawPanelAirFilter()
-                part.category == PartCategory.FILTERS -> drawOilFilterCanister()
-                part.category == PartCategory.TRANSMISSION -> drawTransmissionMount()
+                part.category == PartCategory.SUSPENSION ||
+                    part.category == PartCategory.TRANSMISSION -> drawTransmissionMount()
+                part.category == PartCategory.ELECTRICAL -> drawSparkPlugsSet()
                 else -> drawBrakeFluidBottle()
             }
         }
 
-        if (part.category == PartCategory.UNIVERSAL) {
+        if (part.category == PartCategory.UNIVERSAL || part.category == PartCategory.LUBRICANTS) {
             Text(
-                text = "DOT 4",
+                text = if (normalizedName.contains("aceite")) "SAE" else "DOT 4",
                 color = KarsysWhite,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,

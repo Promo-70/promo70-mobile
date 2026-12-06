@@ -2,6 +2,10 @@ package com.example.promo70.ui.karsys
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.promo70.data.remote.KarsysGraphQlException
+import com.example.promo70.data.remote.KarsysNetworkException
+import com.example.promo70.data.remote.KarsysRemoteDataSource
+import com.example.promo70.data.remote.RemoteVehicleSearchOutcome
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
@@ -19,13 +23,18 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
+import com.example.promo70.model.PartItem
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
 import com.example.promo70.model.VehicleFilterSource
+import com.example.promo70.model.VehicleModelSpec
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,26 +46,77 @@ import kotlinx.coroutines.launch
 /**
  * ViewModel principal de la experiencia móvil de clientes Karsys Motriz (MVVM + UDF).
  *
- * Implementa las reglas de negocio inquebrantables del Manual de Software v1.1:
+ * Implementa las reglas de negocio del Manual de Software v1.1 conectadas al backend NestJS + GraphQL:
  * - Economía bimonetaria exacta y congelamiento de tasa BCV al confirmar/reservar (RN-04, RN-05).
  * - Exigencia de variable técnica determinante cuando aplica (RN-01, RN-02, RN-03).
- * - Encolamiento local offline con `UUIDv7` (`Idempotency-Key`, RNF-01) y conciliación
+ * - Encolamiento local offline con `UUIDv7` (`publicId` / idempotencia, RNF-01) y conciliación
  *   ante conflictos `PENDING_CONFLICT` (`SE-002`, RN-17, RNF-04).
  * - Persistencia segura de sesión en Jetpack DataStore cifrado con Android Keystore.
  */
 class KarsysClientViewModel(
     private val repository: KarsysClientRepository = DefaultKarsysClientRepository(),
     private val syncDelayMillis: Long = DEFAULT_SYNC_DELAY_MILLIS,
-    private val assistantAnalyzeDelayMillis: Long = DEFAULT_ASSISTANT_ANALYZE_MILLIS
+    private val assistantAnalyzeDelayMillis: Long = DEFAULT_ASSISTANT_ANALYZE_MILLIS,
+    private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        KarsysClientUiState(partsCatalog = repository.getPartsCatalog())
+        KarsysClientUiState(
+            partsCatalog = repository.getPartsCatalog(),
+            vehicleCatalog = repository.getVehicleCatalog()
+        )
     )
     val uiState: StateFlow<KarsysClientUiState> = _uiState.asStateFlow()
 
+    private var remoteSearchJob: Job? = null
+    private var vehicleSearchJob: Job? = null
+
     init {
+        loadServerUrlAndBootstrap()
         restoreSessionIfAvailable()
+    }
+
+    private fun loadServerUrlAndBootstrap() {
+        viewModelScope.launch {
+            val baseUrl = repository.getServerBaseUrl()
+            _uiState.update { it.copy(serverBaseUrl = baseUrl) }
+            refreshBackendBootstrap()
+        }
+    }
+
+    fun refreshBackendBootstrap() {
+        if (_uiState.value.isOffline) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCatalog = true) }
+            val result = repository.fetchRemoteBootstrap()
+            result.onSuccess { bootstrap ->
+                val mappedCategories = bootstrap.categories.map { cat ->
+                    BackendCategoryRef(
+                        id = cat.id,
+                        name = cat.name,
+                        slug = cat.slug,
+                        determinantVariableName = cat.determinantVariableName
+                    )
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingCatalog = false,
+                        serverReachable = true,
+                        partsCatalog = bootstrap.parts.ifEmpty { state.partsCatalog },
+                        vehicleCatalog = bootstrap.vehicleSpecs.ifEmpty { state.vehicleCatalog },
+                        backendCategories = mappedCategories,
+                        currentBcvRate = bootstrap.bcvRate?.rateValue ?: state.currentBcvRate
+                    )
+                }
+            }.onFailure {
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingCatalog = false,
+                        serverReachable = false
+                    )
+                }
+            }
+        }
     }
 
     private fun restoreSessionIfAvailable() {
@@ -84,15 +144,48 @@ class KarsysClientViewModel(
     }
 
     fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        _uiState.update {
+            it.copy(
+                searchQuery = query,
+                remoteCodeSearchParts = if (query.isBlank()) null else it.remoteCodeSearchParts
+            )
+        }
+        remoteSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 3 || _uiState.value.isOffline || _uiState.value.serverReachable != true) {
+            if (trimmed.isEmpty()) {
+                _uiState.update { it.copy(remoteCodeSearchParts = null) }
+            }
+            return
+        }
+
+        remoteSearchJob = viewModelScope.launch {
+            if (searchDebounceMillis > 0L) {
+                delay(searchDebounceMillis)
+            }
+            val codeHits = repository.searchRemoteByCode(trimmed).getOrNull().orEmpty()
+            val catalogHits = repository.searchRemoteCatalog(trimmed).getOrNull().orEmpty()
+            val enriched = enrichPartsWithBackendIds(
+                items = (codeHits + catalogHits).distinctBy { it.publicId },
+                catalog = _uiState.value.partsCatalog
+            )
+            if (_uiState.value.searchQuery.trim() == trimmed) {
+                _uiState.update { it.copy(remoteCodeSearchParts = enriched) }
+            }
+        }
     }
 
     fun clearSearchQuery() {
-        _uiState.update { it.copy(searchQuery = "") }
+        remoteSearchJob?.cancel()
+        _uiState.update { it.copy(searchQuery = "", remoteCodeSearchParts = null) }
     }
 
     fun selectCategory(category: PartCategory) {
         _uiState.update { it.copy(activeCategory = category) }
+        val activeFilter = _uiState.value.activeVehicleFilter
+        if (activeFilter != null) {
+            triggerRemoteVehicleSearch(filter = activeFilter, determinantValue = null)
+        }
     }
 
     fun dismissToast() {
@@ -106,6 +199,38 @@ class KarsysClientViewModel(
                 authErrorMessage = null,
                 addVehicleVariantError = null
             )
+        }
+    }
+
+    // =========================================================================
+    // Configuración de Servidor Backend (/ready)
+    // =========================================================================
+
+    fun openServerConfigModal() {
+        _uiState.update { it.copy(activeModal = KarsysActiveModal.ServerConfig) }
+    }
+
+    fun updateServerUrlAndTest(rawUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingServer = true) }
+            val normalized = repository.setServerBaseUrl(rawUrl)
+            val reachable = repository.checkServerReadiness()
+            _uiState.update {
+                it.copy(
+                    serverBaseUrl = normalized,
+                    serverReachable = reachable,
+                    isCheckingServer = false,
+                    activeModal = KarsysActiveModal.None,
+                    toastMessage = if (reachable) {
+                        "Servidor conectado: $normalized"
+                    } else {
+                        DomainErrorCode.BACKEND_UNAVAILABLE.formatWithDetail("No responde $normalized/ready")
+                    }
+                )
+            }
+            if (reachable) {
+                refreshBackendBootstrap()
+            }
         }
     }
 
@@ -147,15 +272,44 @@ class KarsysClientViewModel(
     }
 
     private suspend fun reconcileOnlineOk() {
+        val currentState = _uiState.value
+        val bootstrapResult = repository.fetchRemoteBootstrap()
+        val remoteBootstrap = bootstrapResult.getOrNull()
+        val remoteAvailable = remoteBootstrap != null
+        val activeParts = remoteBootstrap?.parts?.ifEmpty { currentState.partsCatalog } ?: currentState.partsCatalog
+        val backendIdMap = buildProductBackendIdMap(activeParts)
+
         var syncedCount = 0
-        _uiState.update { state ->
-            val updatedOrders = if (state.isGuest) {
-                state.orders
-            } else {
-                state.orders.map { order ->
-                    if (order.status == OrderSyncStatus.PENDING_OFFLINE ||
-                        order.status == OrderSyncStatus.PENDING_CONFLICT
-                    ) {
+        var conflictDetected = false
+        val updatedOrders = if (currentState.isGuest) {
+            currentState.orders
+        } else {
+            val customer = currentState.customer
+            currentState.orders.map { order ->
+                if (order.status == OrderSyncStatus.PENDING_OFFLINE ||
+                    order.status == OrderSyncStatus.PENDING_CONFLICT
+                ) {
+                    if (remoteAvailable && customer != null) {
+                        val syncRes = repository.syncOrderToBackend(customer, order, backendIdMap)
+                        syncRes.fold(
+                            onSuccess = { syncedOrder ->
+                                syncedCount += 1
+                                syncedOrder
+                            },
+                            onFailure = { err ->
+                                if (err is KarsysGraphQlException) {
+                                    conflictDetected = true
+                                    order.copy(
+                                        status = OrderSyncStatus.PENDING_CONFLICT,
+                                        conflictCode = err.code ?: DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code,
+                                        conflictReason = err.message
+                                    )
+                                } else {
+                                    order
+                                }
+                            }
+                        )
+                    } else {
                         syncedCount += 1
                         order.copy(
                             status = OrderSyncStatus.RESERVED,
@@ -163,21 +317,27 @@ class KarsysClientViewModel(
                             conflictCode = "",
                             conflictReason = ""
                         )
-                    } else {
-                        order
                     }
+                } else {
+                    order
                 }
             }
+        }
+
+        _uiState.update { state ->
             state.copy(
                 networkMode = NetworkSimulationMode.ONLINE_OK,
                 isSyncingOrders = false,
-                currentBcvRate = BimonetaryCalculator.RATE_BCV_BASE,
+                serverReachable = if (remoteAvailable) true else state.serverReachable,
+                partsCatalog = activeParts,
+                vehicleCatalog = remoteBootstrap?.vehicleSpecs?.ifEmpty { state.vehicleCatalog } ?: state.vehicleCatalog,
+                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: BimonetaryCalculator.RATE_BCV_BASE,
                 orders = updatedOrders,
-                activeTab = if (syncedCount > 0) KarsysBottomTab.ORDERS else state.activeTab,
-                toastMessage = if (syncedCount > 0) {
-                    "$syncedCount pedido(s) sincronizado(s)"
-                } else {
-                    "En línea · Conexión activa"
+                activeTab = if (syncedCount > 0 || conflictDetected) KarsysBottomTab.ORDERS else state.activeTab,
+                toastMessage = when {
+                    conflictDetected -> "[${DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code}] Conflicto al sincronizar con el backend"
+                    syncedCount > 0 -> "$syncedCount pedido(s) sincronizado(s)"
+                    else -> "En línea · Conexión activa"
                 }
             )
         }
@@ -236,26 +396,41 @@ class KarsysClientViewModel(
         year: Int,
         variantValue: String
     ) {
-        val spec = KarsysSyntheticCatalog.findVehicleSpec(brand, model)
+        val spec = findVehicleSpecInState(brand, model)
+        val matchedCar = spec?.carVariants?.firstOrNull {
+            variantValue.isNotBlank() && it.label == variantValue
+        } ?: if (spec?.carVariants?.size == 1) spec.carVariants.first() else null
+
         val filter = ActiveVehicleFilter(
             source = VehicleFilterSource.QUICK,
             brand = brand,
             model = model,
             year = year,
             variantName = spec?.variantName,
-            variantValue = if (spec?.variantName != null) variantValue else ""
+            variantValue = if (spec?.variantName != null) variantValue else (matchedCar?.label ?: ""),
+            brandId = spec?.brandId,
+            modelId = spec?.modelId,
+            carId = matchedCar?.carId
         )
         _uiState.update {
             it.copy(
                 activeVehicleFilter = filter,
+                vehicleSearchParts = null,
+                pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
                 toastMessage = "Filtrando para $brand $model $year"
             )
         }
+        triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
     }
 
     fun selectSavedVehicleFilter(vehiclePublicId: String) {
         val saved = _uiState.value.savedVehicles.firstOrNull { it.publicId == vehiclePublicId } ?: return
+        val spec = findVehicleSpecInState(saved.brand, saved.model)
+        val resolvedCarId = saved.carId ?: spec?.carVariants?.firstOrNull {
+            saved.variantValue.isNotBlank() && it.label == saved.variantValue
+        }?.carId
+
         val filter = ActiveVehicleFilter(
             id = saved.publicId,
             source = VehicleFilterSource.SAVED,
@@ -265,22 +440,113 @@ class KarsysClientViewModel(
             variantName = saved.variantName,
             variantValue = saved.variantValue,
             alias = saved.alias,
-            plate = saved.plate
+            plate = saved.plate,
+            brandId = spec?.brandId,
+            modelId = spec?.modelId,
+            carId = resolvedCarId
         )
         _uiState.update {
             it.copy(
                 activeVehicleFilter = filter,
+                vehicleSearchParts = null,
+                pendingVariantPrompt = null,
                 activeTab = KarsysBottomTab.CATALOG,
                 activeModal = KarsysActiveModal.None,
                 toastMessage = "Filtrando por ${saved.brand} ${saved.model} ${saved.year}"
             )
         }
+        triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
+    }
+
+    fun resolveVehicleSearchVariantPrompt(option: VariantPromptOption) {
+        val currentFilter = _uiState.value.activeVehicleFilter ?: return
+        val prompt = _uiState.value.pendingVariantPrompt ?: return
+
+        if (prompt.field == "carId") {
+            val updatedFilter = currentFilter.copy(
+                carId = option.value,
+                variantValue = option.label
+            )
+            _uiState.update {
+                it.copy(
+                    activeVehicleFilter = updatedFilter,
+                    pendingVariantPrompt = null
+                )
+            }
+            triggerRemoteVehicleSearch(filter = updatedFilter, determinantValue = null)
+        } else {
+            _uiState.update { it.copy(pendingVariantPrompt = null) }
+            triggerRemoteVehicleSearch(filter = currentFilter, determinantValue = option.value)
+        }
+    }
+
+    private fun triggerRemoteVehicleSearch(
+        filter: ActiveVehicleFilter,
+        determinantValue: String?
+    ) {
+        val state = _uiState.value
+        val brandId = filter.brandId ?: return
+        val modelId = filter.modelId ?: return
+        if (state.isOffline || state.serverReachable != true) return
+
+        val categoryId = resolveBackendCategoryId(state.activeCategory, state.backendCategories)
+
+        vehicleSearchJob?.cancel()
+        vehicleSearchJob = viewModelScope.launch {
+            val outcome = repository.searchRemoteByVehicle(
+                brandId = brandId,
+                modelId = modelId,
+                year = filter.year,
+                carId = filter.carId,
+                categoryId = categoryId,
+                determinantValue = determinantValue
+            ).getOrNull() ?: return@launch
+
+            when (outcome) {
+                is RemoteVehicleSearchOutcome.VariantSelectionRequired -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            pendingVariantPrompt = VariantPromptState(
+                                kind = outcome.kind,
+                                field = outcome.field,
+                                variable = outcome.variable,
+                                options = outcome.options.map {
+                                    VariantPromptOption(value = it.value, label = it.label)
+                                }
+                            )
+                        )
+                    }
+                }
+                is RemoteVehicleSearchOutcome.ProductsFound -> {
+                    val dataSource = KarsysRemoteDataSource()
+                    val mapped = outcome.items.map { dto ->
+                        val existing = _uiState.value.partsCatalog.firstOrNull { it.publicId == dto.id }
+                        dataSource.mapPublicProductToPartItem(
+                            dto = dto,
+                            brandHint = filter.brand,
+                            modelHint = filter.model,
+                            yearHint = filter.year,
+                            existingPart = existing
+                        )
+                    }
+                    _uiState.update { current ->
+                        current.copy(
+                            pendingVariantPrompt = null,
+                            vehicleSearchParts = mapped
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun clearVehicleFilter() {
+        vehicleSearchJob?.cancel()
         _uiState.update {
             it.copy(
                 activeVehicleFilter = null,
+                vehicleSearchParts = null,
+                pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
                 toastMessage = "Mostrando todos los productos"
             )
@@ -299,6 +565,13 @@ class KarsysClientViewModel(
         }
 
         viewModelScope.launch {
+            val spec = findVehicleSpecInState(filter.brand, filter.model)
+            val resolvedCarId = filter.carId
+                ?: spec?.carVariants?.firstOrNull {
+                    filter.variantValue.isNotBlank() && it.label == filter.variantValue
+                }?.carId
+                ?: spec?.carVariants?.firstOrNull()?.carId
+
             val newVehicle = SavedVehicle(
                 publicId = UuidV7Generator.generate(),
                 brand = filter.brand,
@@ -307,22 +580,32 @@ class KarsysClientViewModel(
                 variantName = filter.variantName,
                 variantValue = filter.variantValue,
                 alias = "",
-                plate = ""
+                plate = "",
+                carId = resolvedCarId
             )
+            val syncedVehicle = if (!current.isOffline && current.serverReachable == true && current.customer != null) {
+                repository.createRemoteVehicle(current.customer, newVehicle).getOrDefault(newVehicle)
+            } else {
+                newVehicle
+            }
+
             _uiState.update { state ->
-                val updatedVehicles = listOf(newVehicle) + state.savedVehicles
+                val updatedVehicles = listOf(syncedVehicle) + state.savedVehicles
                 state.copy(
                     savedVehicles = updatedVehicles,
                     activeVehicleFilter = ActiveVehicleFilter(
-                        id = newVehicle.publicId,
+                        id = syncedVehicle.publicId,
                         source = VehicleFilterSource.SAVED,
-                        brand = newVehicle.brand,
-                        model = newVehicle.model,
-                        year = newVehicle.year,
-                        variantName = newVehicle.variantName,
-                        variantValue = newVehicle.variantValue
+                        brand = syncedVehicle.brand,
+                        model = syncedVehicle.model,
+                        year = syncedVehicle.year,
+                        variantName = syncedVehicle.variantName,
+                        variantValue = syncedVehicle.variantValue,
+                        brandId = spec?.brandId,
+                        modelId = spec?.modelId,
+                        carId = syncedVehicle.carId
                     ),
-                    toastMessage = "${newVehicle.brand} ${newVehicle.model} guardado en Mis Vehículos"
+                    toastMessage = "${syncedVehicle.brand} ${syncedVehicle.model} guardado en Mis Vehículos"
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -353,7 +636,7 @@ class KarsysClientViewModel(
         alias: String,
         plate: String
     ) {
-        val spec = KarsysSyntheticCatalog.findVehicleSpec(brand, model) ?: return
+        val spec = findVehicleSpecInState(brand, model) ?: return
         if (spec.variantName != null && variantValue.isBlank()) {
             _uiState.update {
                 it.copy(
@@ -365,17 +648,30 @@ class KarsysClientViewModel(
             return
         }
 
+        val resolvedCarId = spec.carVariants.firstOrNull {
+            variantValue.isNotBlank() && it.label == variantValue
+        }?.carId ?: spec.carVariants.firstOrNull()?.carId
+
         viewModelScope.launch {
-            val saved = SavedVehicle(
+            val localVehicle = SavedVehicle(
                 publicId = UuidV7Generator.generate(),
                 brand = brand,
                 model = model,
                 year = year,
                 variantName = spec.variantName,
-                variantValue = if (spec.variantName != null) variantValue else "",
+                variantValue = if (spec.variantName != null) variantValue else (spec.carVariants.firstOrNull()?.label ?: ""),
                 alias = alias.trim(),
-                plate = plate.trim().uppercase()
+                plate = plate.trim().uppercase(),
+                carId = resolvedCarId
             )
+
+            val current = _uiState.value
+            val saved = if (!current.isOffline && current.serverReachable == true && current.customer != null) {
+                repository.createRemoteVehicle(current.customer, localVehicle).getOrDefault(localVehicle)
+            } else {
+                localVehicle
+            }
+
             _uiState.update { state ->
                 state.copy(
                     savedVehicles = listOf(saved) + state.savedVehicles,
@@ -388,7 +684,10 @@ class KarsysClientViewModel(
                         variantName = saved.variantName,
                         variantValue = saved.variantValue,
                         alias = saved.alias,
-                        plate = saved.plate
+                        plate = saved.plate,
+                        brandId = spec.brandId,
+                        modelId = spec.modelId,
+                        carId = saved.carId
                     ),
                     activeModal = KarsysActiveModal.None,
                     addVehicleVariantError = null,
@@ -404,7 +703,11 @@ class KarsysClientViewModel(
     }
 
     fun deleteSavedVehicle(vehiclePublicId: String) {
+        val target = _uiState.value.savedVehicles.firstOrNull { it.publicId == vehiclePublicId }
         viewModelScope.launch {
+            if (target != null && !_uiState.value.isOffline && _uiState.value.serverReachable == true) {
+                repository.deleteRemoteVehicle(target)
+            }
             _uiState.update { state ->
                 val remaining = state.savedVehicles.filterNot { it.publicId == vehiclePublicId }
                 val updatedFilter = if (state.activeVehicleFilter?.id == vehiclePublicId) {
@@ -415,6 +718,7 @@ class KarsysClientViewModel(
                 state.copy(
                     savedVehicles = remaining,
                     activeVehicleFilter = updatedFilter,
+                    vehicleSearchParts = if (updatedFilter == null) null else state.vehicleSearchParts,
                     toastMessage = "Eliminado de Mis Vehículos"
                 )
             }
@@ -424,7 +728,7 @@ class KarsysClientViewModel(
 
     fun confirmInlinePartVariant(partId: String, variantValue: String) {
         if (variantValue.isBlank()) return
-        val part = _uiState.value.partsCatalog.firstOrNull { it.id == partId } ?: return
+        val part = findPartByIdInState(partId) ?: return
 
         viewModelScope.launch {
             _uiState.update { state ->
@@ -432,7 +736,8 @@ class KarsysClientViewModel(
                 val currentFilter = state.activeVehicleFilter
                 val matchesActiveFilter = currentFilter != null &&
                     currentFilter.brand == part.brand &&
-                    currentFilter.model == part.model
+                    currentFilter.model == part.model &&
+                    part.determinantVariableName == null
 
                 val updatedFilter = if (matchesActiveFilter) {
                     currentFilter.copy(variantValue = variantValue)
@@ -470,27 +775,48 @@ class KarsysClientViewModel(
     // Carrito, Recompra Rápida y Confirmación de Pedidos (RN-04, RN-05, RNF-01)
     // =========================================================================
 
+    fun requestQuoteForPart(partId: String) {
+        val part = findPartByIdInState(partId) ?: return
+        _uiState.update {
+            it.copy(
+                toastMessage = "Solicitud de cotización registrada para ${part.name} (${part.oemCode})"
+            )
+        }
+    }
+
     fun addPartToCart(partId: String) {
         val state = _uiState.value
-        val part = state.partsCatalog.firstOrNull { it.id == partId } ?: return
+        val part = findPartByIdInState(partId) ?: return
         if (!part.isAvailable) return
+        if (part.quoteRequired) {
+            requestQuoteForPart(partId)
+            return
+        }
 
         val spec = if (!part.isUniversal) {
-            KarsysSyntheticCatalog.findVehicleSpec(part.brand, part.model)
+            findVehicleSpecInState(part.brand, part.model)
         } else {
             null
         }
-        val chosenVariant = state.resolvedVariantForPart(part)
-        if (part.requiresVariant && spec?.variantName != null && chosenVariant.isBlank()) {
+        val requiredVarName = part.determinantVariableName ?: spec?.variantName
+        val chosenVariant = if (part.determinantVariableName != null) {
+            state.inlinePartVariants[part.id].orEmpty()
+        } else {
+            state.resolvedVariantForPart(part)
+        }
+        if (part.requiresVariant && requiredVarName != null && chosenVariant.isBlank()) {
             _uiState.update {
                 it.copy(
                     toastMessage = DomainErrorCode.DETERMINANT_VARIANT_REQUIRED.formatWithDetail(
-                        "Elige ${spec.variantName} antes de agregar."
+                        "Elige $requiredVarName antes de agregar."
                     )
                 )
             }
             return
         }
+
+        val resolvedBackendId = part.backendId
+            ?: state.partsCatalog.firstOrNull { it.publicId == part.publicId }?.backendId
 
         _uiState.update { current ->
             val existingIndex = current.cartItems.indexOfFirst {
@@ -512,7 +838,8 @@ class KarsysClientViewModel(
                     },
                     variantLabel = chosenVariant,
                     unitPriceUsd = part.priceUsd,
-                    quantity = 1
+                    quantity = 1,
+                    productBackendId = resolvedBackendId
                 )
             }
 
@@ -560,6 +887,10 @@ class KarsysClientViewModel(
         _uiState.update { it.copy(selectedDeliveryMode = mode) }
     }
 
+    fun updateDeliveryAddress(address: String) {
+        _uiState.update { it.copy(deliveryAddress = address) }
+    }
+
     fun submitQuickOrder() {
         val current = _uiState.value
         if (current.cartItems.isEmpty()) return
@@ -592,19 +923,27 @@ class KarsysClientViewModel(
 
     private suspend fun executeOrderSubmissionInternal() {
         val current = _uiState.value
-        if (current.cartItems.isEmpty() || current.customer == null) return
+        val customer = current.customer ?: return
+        if (current.cartItems.isEmpty()) return
 
         val nextSeq = (current.orders.maxOfOrNull { it.sequenceNumber } ?: 0) + 1
+        val orderPublicId = UuidV7Generator.generate()
+        val orderNumber = "MOB-${orderPublicId.takeLast(8).uppercase()}"
         val orderLabel = "Pedido #%02d".format(Locale.US, nextSeq)
         val timeFormatter = SimpleDateFormat("HH:mm", Locale.US)
         val createdAt = "Hoy, ${timeFormatter.format(Date())}"
         val itemsSummary = current.cartItems.joinToString(" + ") { "${it.name} (×${it.quantity})" }
         val totalUsd = current.totalCartUsd
-        val isOffline = current.isOffline
+        val rateDecimal = current.currentBcvRate.toBigDecimalOrNull() ?: BigDecimal(BimonetaryCalculator.RATE_BCV_BASE)
+        val totalVes = (totalUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+            .multiply(rateDecimal)
+            .setScale(2, RoundingMode.HALF_UP)
+            .toPlainString()
 
-        val newOrder = SalesOrder(
+        val isOffline = current.isOffline
+        val initialOrder = SalesOrder(
             sequenceNumber = nextSeq,
-            publicId = UuidV7Generator.generate(),
+            publicId = orderPublicId,
             label = orderLabel,
             createdAtLabel = createdAt,
             vehicleReference = current.cartContextLabel,
@@ -612,28 +951,55 @@ class KarsysClientViewModel(
             itemsSummary = itemsSummary,
             totalUsd = totalUsd,
             rateSnapshot = current.currentBcvRate,
-            status = if (isOffline) OrderSyncStatus.PENDING_OFFLINE else OrderSyncStatus.RESERVED
+            status = if (isOffline) OrderSyncStatus.PENDING_OFFLINE else OrderSyncStatus.RESERVED,
+            orderNumber = orderNumber,
+            deliveryAddress = current.deliveryAddress.trim(),
+            totalVes = totalVes,
+            lines = current.cartItems
         )
 
+        val finalOrder = if (!isOffline && current.serverReachable == true) {
+            val backendIdMap = buildProductBackendIdMap(current.partsCatalog)
+            val syncRes = repository.syncOrderToBackend(customer, initialOrder, backendIdMap)
+            syncRes.fold(
+                onSuccess = { synced -> synced },
+                onFailure = { err ->
+                    when (err) {
+                        is KarsysGraphQlException -> initialOrder.copy(
+                            status = OrderSyncStatus.PENDING_CONFLICT,
+                            conflictCode = err.code ?: DomainErrorCode.BACKEND_REQUEST_FAILED.code,
+                            conflictReason = err.message
+                        )
+                        else -> initialOrder.copy(status = OrderSyncStatus.PENDING_OFFLINE)
+                    }
+                }
+            )
+        } else {
+            initialOrder
+        }
+
         val newRepeat = RepeatPurchaseRecord(
-            id = "rep-${UuidV7Generator.generate().take(8)}",
+            id = "rep-${orderPublicId.takeLast(8)}",
             dateLabel = "Hoy",
             vehicleLabel = current.cartContextLabel,
             items = current.cartItems
         )
 
+        val toast = when (finalOrder.status) {
+            OrderSyncStatus.PENDING_OFFLINE -> "$orderLabel guardado como pendiente"
+            OrderSyncStatus.PENDING_CONFLICT -> "[${finalOrder.conflictCode}] ${finalOrder.conflictReason}"
+            else -> "¡Compra confirmada! ${finalOrder.label} reservado"
+        }
+
         _uiState.update { state ->
             state.copy(
-                orders = listOf(newOrder) + state.orders,
+                orders = listOf(finalOrder) + state.orders,
                 repeatHistory = listOf(newRepeat) + state.repeatHistory,
                 cartItems = emptyList(),
+                deliveryAddress = "",
                 activeModal = KarsysActiveModal.None,
                 activeTab = KarsysBottomTab.ORDERS,
-                toastMessage = if (isOffline) {
-                    "$orderLabel guardado como pendiente"
-                } else {
-                    "¡Compra confirmada! $orderLabel reservado"
-                }
+                toastMessage = toast
             )
         }
         persistCurrentCustomerWorkspace()
@@ -646,7 +1012,11 @@ class KarsysClientViewModel(
     }
 
     fun confirmOrderCancellation(sequenceNumber: Int, reason: String) {
+        val targetOrder = _uiState.value.orders.firstOrNull { it.sequenceNumber == sequenceNumber }
         viewModelScope.launch {
+            if (targetOrder != null && !_uiState.value.isOffline && _uiState.value.serverReachable == true) {
+                repository.cancelRemoteOrder(targetOrder, reason)
+            }
             _uiState.update { state ->
                 val updated = state.orders.map { order ->
                     if (order.sequenceNumber == sequenceNumber) {
@@ -708,13 +1078,19 @@ class KarsysClientViewModel(
         }
         val pendingAction = (_uiState.value.activeModal as? KarsysActiveModal.Auth)?.pendingAction
         viewModelScope.launch {
-            val (profile, workspace) = repository.signInDemoAccount(demoKey)
-            completeAuthenticationFlow(
-                profile = profile,
-                workspace = workspace,
-                pendingAction = pendingAction,
-                isNewAccount = false
-            )
+            try {
+                val (profile, workspace) = repository.signInDemoAccount(demoKey)
+                completeAuthenticationFlow(
+                    profile = profile,
+                    workspace = workspace,
+                    pendingAction = pendingAction,
+                    isNewAccount = false
+                )
+            } catch (err: Exception) {
+                _uiState.update {
+                    it.copy(authErrorMessage = formatAuthException(err))
+                }
+            }
         }
     }
 
@@ -734,13 +1110,19 @@ class KarsysClientViewModel(
 
         val pendingAction = (_uiState.value.activeModal as? KarsysActiveModal.Auth)?.pendingAction
         viewModelScope.launch {
-            val (profile, workspace) = repository.signInWithCredentials(emailOrPhone)
-            completeAuthenticationFlow(
-                profile = profile,
-                workspace = workspace,
-                pendingAction = pendingAction,
-                isNewAccount = false
-            )
+            try {
+                val (profile, workspace) = repository.signInWithCredentials(emailOrPhone, password)
+                completeAuthenticationFlow(
+                    profile = profile,
+                    workspace = workspace,
+                    pendingAction = pendingAction,
+                    isNewAccount = false
+                )
+            } catch (err: Exception) {
+                _uiState.update {
+                    it.copy(authErrorMessage = formatAuthException(err))
+                }
+            }
         }
     }
 
@@ -749,7 +1131,8 @@ class KarsysClientViewModel(
         name: String,
         documentId: String,
         emailOrPhone: String,
-        password: String
+        password: String,
+        username: String = ""
     ) {
         if (_uiState.value.isOffline) {
             _uiState.update {
@@ -757,7 +1140,7 @@ class KarsysClientViewModel(
             }
             return
         }
-        if (name.isBlank() || documentId.isBlank() || emailOrPhone.isBlank() || password.trim().length < 4) {
+        if (name.isBlank() || documentId.isBlank() || emailOrPhone.isBlank() || password.trim().length < 8) {
             _uiState.update {
                 it.copy(authErrorMessage = DomainErrorCode.INVALID_REGISTRATION_FIELDS.formatWithDetail())
             }
@@ -766,18 +1149,26 @@ class KarsysClientViewModel(
 
         val pendingAction = (_uiState.value.activeModal as? KarsysActiveModal.Auth)?.pendingAction
         viewModelScope.launch {
-            val (profile, workspace) = repository.registerAccount(
-                name = name,
-                documentId = documentId,
-                emailOrPhone = emailOrPhone,
-                accountType = accountType
-            )
-            completeAuthenticationFlow(
-                profile = profile,
-                workspace = workspace,
-                pendingAction = pendingAction,
-                isNewAccount = true
-            )
+            try {
+                val (profile, workspace) = repository.registerAccount(
+                    name = name,
+                    documentId = documentId,
+                    emailOrPhone = emailOrPhone,
+                    accountType = accountType,
+                    password = password,
+                    username = username
+                )
+                completeAuthenticationFlow(
+                    profile = profile,
+                    workspace = workspace,
+                    pendingAction = pendingAction,
+                    isNewAccount = true
+                )
+            } catch (err: Exception) {
+                _uiState.update {
+                    it.copy(authErrorMessage = formatAuthException(err))
+                }
+            }
         }
     }
 
@@ -813,7 +1204,9 @@ class KarsysClientViewModel(
             PendingAuthAction.CHECKOUT -> {
                 val currentFilter = _uiState.value.activeVehicleFilter
                 if (isNewAccount && currentFilter != null && currentFilter.source == VehicleFilterSource.QUICK) {
-                    val autoSaved = SavedVehicle(
+                    val spec = findVehicleSpecInState(currentFilter.brand, currentFilter.model)
+                    val resolvedCarId = currentFilter.carId ?: spec?.carVariants?.firstOrNull()?.carId
+                    val localAutoSaved = SavedVehicle(
                         publicId = UuidV7Generator.generate(),
                         brand = currentFilter.brand,
                         model = currentFilter.model,
@@ -821,20 +1214,29 @@ class KarsysClientViewModel(
                         variantName = currentFilter.variantName,
                         variantValue = currentFilter.variantValue,
                         alias = "Mi vehículo",
-                        plate = ""
+                        plate = "",
+                        carId = resolvedCarId
                     )
+                    val syncedAutoSaved = if (!_uiState.value.isOffline && _uiState.value.serverReachable == true) {
+                        repository.createRemoteVehicle(profile, localAutoSaved).getOrDefault(localAutoSaved)
+                    } else {
+                        localAutoSaved
+                    }
                     _uiState.update { state ->
                         state.copy(
-                            savedVehicles = listOf(autoSaved) + state.savedVehicles,
+                            savedVehicles = listOf(syncedAutoSaved) + state.savedVehicles,
                             activeVehicleFilter = ActiveVehicleFilter(
-                                id = autoSaved.publicId,
+                                id = syncedAutoSaved.publicId,
                                 source = VehicleFilterSource.SAVED,
-                                brand = autoSaved.brand,
-                                model = autoSaved.model,
-                                year = autoSaved.year,
-                                variantName = autoSaved.variantName,
-                                variantValue = autoSaved.variantValue,
-                                alias = autoSaved.alias
+                                brand = syncedAutoSaved.brand,
+                                model = syncedAutoSaved.model,
+                                year = syncedAutoSaved.year,
+                                variantName = syncedAutoSaved.variantName,
+                                variantValue = syncedAutoSaved.variantValue,
+                                alias = syncedAutoSaved.alias,
+                                brandId = spec?.brandId,
+                                modelId = spec?.modelId,
+                                carId = syncedAutoSaved.carId
                             )
                         )
                     }
@@ -865,6 +1267,7 @@ class KarsysClientViewModel(
                     repeatHistory = emptyList(),
                     orders = emptyList(),
                     activeVehicleFilter = nextFilter,
+                    vehicleSearchParts = if (nextFilter == null) null else state.vehicleSearchParts,
                     activeModal = KarsysActiveModal.None,
                     activeTab = KarsysBottomTab.CATALOG,
                     toastMessage = "Sesión cerrada · Modo invitado activo"
@@ -947,8 +1350,88 @@ class KarsysClientViewModel(
         )
     }
 
+    private fun findVehicleSpecInState(brand: String, model: String): VehicleModelSpec? {
+        return _uiState.value.vehicleCatalog.firstOrNull {
+            it.brand.equals(brand, ignoreCase = true) && it.model.equals(model, ignoreCase = true)
+        } ?: KarsysSyntheticCatalog.findVehicleSpec(brand, model)
+    }
+
+    private fun findPartByIdInState(partId: String): PartItem? {
+        val state = _uiState.value
+        return state.partsCatalog.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: state.vehicleSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: state.remoteCodeSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+    }
+
+    private fun enrichPartsWithBackendIds(
+        items: List<PartItem>,
+        catalog: List<PartItem>
+    ): List<PartItem> {
+        val byPublicId = catalog.associateBy { it.publicId }
+        return items.map { item ->
+            val match = byPublicId[item.publicId]
+            if (match != null) {
+                item.copy(
+                    backendId = item.backendId ?: match.backendId,
+                    determinantVariableName = item.determinantVariableName ?: match.determinantVariableName,
+                    determinantOptions = item.determinantOptions.ifEmpty { match.determinantOptions },
+                    requiresVariant = item.requiresVariant || match.requiresVariant,
+                    compatibleCarIds = item.compatibleCarIds.ifEmpty { match.compatibleCarIds },
+                    compatibleVehiclesLabel = item.compatibleVehiclesLabel.ifBlank { match.compatibleVehiclesLabel }
+                )
+            } else {
+                item
+            }
+        }
+    }
+
+    private fun buildProductBackendIdMap(catalog: List<PartItem>): Map<String, String> {
+        return buildMap {
+            catalog.forEach { part ->
+                if (!part.backendId.isNullOrBlank()) {
+                    put(part.id, part.backendId)
+                    put(part.publicId, part.backendId)
+                }
+            }
+        }
+    }
+
+    private fun resolveBackendCategoryId(
+        activeCategory: PartCategory,
+        backendCategories: List<BackendCategoryRef>
+    ): String? {
+        if (activeCategory == PartCategory.ALL || activeCategory == PartCategory.UNIVERSAL) return null
+        val slugPrefix = when (activeCategory) {
+            PartCategory.BRAKES -> "frenos"
+            PartCategory.ENGINE -> "motor"
+            PartCategory.FILTERS -> "motor/filtros"
+            PartCategory.SUSPENSION -> "suspension"
+            PartCategory.LUBRICANTS -> "lubricantes"
+            PartCategory.ELECTRICAL -> "electrico"
+            PartCategory.TRANSMISSION -> "transmision"
+            PartCategory.ALL,
+            PartCategory.UNIVERSAL -> return null
+        }
+        return backendCategories.firstOrNull { it.slug == slugPrefix }?.id
+            ?: backendCategories.firstOrNull { it.slug.startsWith(slugPrefix) }?.id
+    }
+
+    private fun formatAuthException(err: Throwable): String {
+        return when (err) {
+            is KarsysGraphQlException -> {
+                val code = err.code ?: "AUTH"
+                "[$code] ${err.message}"
+            }
+            is KarsysNetworkException -> {
+                DomainErrorCode.BACKEND_UNAVAILABLE.formatWithDetail(err.message)
+            }
+            else -> DomainErrorCode.BACKEND_REQUEST_FAILED.formatWithDetail(err.message)
+        }
+    }
+
     companion object {
         private const val DEFAULT_SYNC_DELAY_MILLIS = 750L
         private const val DEFAULT_ASSISTANT_ANALYZE_MILLIS = 750L
+        private const val DEFAULT_SEARCH_DEBOUNCE_MILLIS = 300L
     }
 }

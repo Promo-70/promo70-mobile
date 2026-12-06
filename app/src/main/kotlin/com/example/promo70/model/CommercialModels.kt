@@ -21,7 +21,10 @@ data class CustomerProfile(
     val accountType: AccountType,
     val documentId: String,
     val email: String,
-    val demoKey: String? = null
+    val demoKey: String? = null,
+    val partnerId: String? = null,
+    val userNumericId: String? = null,
+    val username: String? = null
 )
 
 /**
@@ -35,7 +38,8 @@ data class CartItem(
     val compatibilityLabel: String,
     val variantLabel: String = "",
     val unitPriceUsd: String,
-    val quantity: Int
+    val quantity: Int,
+    val productBackendId: String? = null
 )
 
 /**
@@ -76,7 +80,12 @@ data class SalesOrder(
     val status: OrderSyncStatus,
     val conflictCode: String = "",
     val conflictReason: String = "",
-    val cancelReason: String = ""
+    val cancelReason: String = "",
+    val backendId: String? = null,
+    val orderNumber: String = "",
+    val deliveryAddress: String = "",
+    val totalVes: String = "",
+    val lines: List<CartItem> = emptyList()
 )
 
 /**

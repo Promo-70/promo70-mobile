@@ -77,6 +77,7 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.VehicleFilterSource
+import com.example.promo70.model.VehicleModelSpec
 import com.example.promo70.ui.karsys.AssistantStage
 import com.example.promo70.ui.karsys.AuthSheetTab
 import com.example.promo70.ui.karsys.KarsysActiveModal
@@ -217,22 +218,31 @@ fun VehiclePickerModalSheet(
         )
     }
 
-    val brands = remember { KarsysSyntheticCatalog.availableBrands() }
-    var selectedBrand by remember {
-        mutableStateOf(uiState.activeVehicleFilter?.brand ?: brands.first())
+    val vehicleCatalog = remember(uiState.vehicleCatalog) {
+        uiState.vehicleCatalog.ifEmpty { KarsysSyntheticCatalog.vehicleCatalog }
     }
-    val modelsForBrand = remember(selectedBrand) {
-        KarsysSyntheticCatalog.modelsForBrand(selectedBrand)
+    val brands = remember(vehicleCatalog) {
+        vehicleCatalog.map { it.brand }.distinct()
     }
-    var selectedModel by remember(selectedBrand) {
+    var selectedBrand by remember(brands) {
+        mutableStateOf(
+            uiState.activeVehicleFilter?.brand?.takeIf { it in brands }
+                ?: brands.first()
+        )
+    }
+    val modelsForBrand = remember(selectedBrand, vehicleCatalog) {
+        vehicleCatalog.filter { it.brand == selectedBrand }
+            .ifEmpty { vehicleCatalog }
+    }
+    var selectedModel by remember(selectedBrand, modelsForBrand) {
         val currentModel = uiState.activeVehicleFilter?.model
         mutableStateOf(
             modelsForBrand.firstOrNull { it.model == currentModel }?.model
                 ?: modelsForBrand.first().model
         )
     }
-    val currentSpec = remember(selectedBrand, selectedModel) {
-        KarsysSyntheticCatalog.findVehicleSpec(selectedBrand, selectedModel)
+    val currentSpec = remember(selectedBrand, selectedModel, modelsForBrand) {
+        modelsForBrand.firstOrNull { it.model == selectedModel }
             ?: modelsForBrand.first()
     }
     var selectedYear by remember(currentSpec) {
@@ -241,7 +251,7 @@ fun VehiclePickerModalSheet(
             if (filterYear != null && filterYear in currentSpec.years) {
                 filterYear
             } else {
-                currentSpec.years.first()
+                currentSpec.years.firstOrNull() ?: 2020
             }
         )
     }
@@ -470,21 +480,24 @@ fun AddVehicleModalSheet(
         variantValue: String,
         alias: String,
         plate: String
-    ) -> Unit
+    ) -> Unit,
+    vehicleCatalog: List<VehicleModelSpec> = KarsysSyntheticCatalog.vehicleCatalog
 ) {
-    val brands = remember { KarsysSyntheticCatalog.availableBrands() }
-    var selectedBrand by remember { mutableStateOf(brands.first()) }
-    val modelsForBrand = remember(selectedBrand) {
-        KarsysSyntheticCatalog.modelsForBrand(selectedBrand)
+    val catalog = remember(vehicleCatalog) {
+        vehicleCatalog.ifEmpty { KarsysSyntheticCatalog.vehicleCatalog }
     }
-    var selectedModel by remember(selectedBrand) {
+    val brands = remember(catalog) { catalog.map { it.brand }.distinct() }
+    var selectedBrand by remember(brands) { mutableStateOf(brands.first()) }
+    val modelsForBrand = remember(selectedBrand, catalog) {
+        catalog.filter { it.brand == selectedBrand }.ifEmpty { catalog }
+    }
+    var selectedModel by remember(selectedBrand, modelsForBrand) {
         mutableStateOf(modelsForBrand.first().model)
     }
-    val spec = remember(selectedBrand, selectedModel) {
-        KarsysSyntheticCatalog.findVehicleSpec(selectedBrand, selectedModel)
-            ?: modelsForBrand.first()
+    val spec = remember(selectedBrand, selectedModel, modelsForBrand) {
+        modelsForBrand.firstOrNull { it.model == selectedModel } ?: modelsForBrand.first()
     }
-    var selectedYear by remember(spec) { mutableIntStateOf(spec.years.first()) }
+    var selectedYear by remember(spec) { mutableIntStateOf(spec.years.firstOrNull() ?: 2020) }
     var selectedVariant by remember(spec) { mutableStateOf("") }
     var alias by remember { mutableStateOf("") }
     var plate by remember { mutableStateOf("") }
@@ -634,7 +647,8 @@ fun QuickOrderModalSheet(
     onDismiss: () -> Unit,
     onUpdateItemQty: (index: Int, delta: Int) -> Unit,
     onSelectDeliveryMode: (DeliveryMode) -> Unit,
-    onSubmitOrder: () -> Unit
+    onSubmitOrder: () -> Unit,
+    onDeliveryAddressChange: (String) -> Unit = {}
 ) {
     KarsysSheetContainer(
         title = "Resumen de tu carrito",
@@ -744,6 +758,26 @@ fun QuickOrderModalSheet(
                         }
                     }
                 }
+            }
+        }
+
+        if (uiState.selectedDeliveryMode == DeliveryMode.DISPATCH) {
+            Column {
+                FieldLabel("Dirección de entrega *")
+                OutlinedTextField(
+                    value = uiState.deliveryAddress,
+                    onValueChange = onDeliveryAddressChange,
+                    placeholder = {
+                        Text(
+                            "Ej. Av. Francisco de Miranda, Chacao",
+                            fontSize = 12.sp
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = karsysTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -885,14 +919,14 @@ fun AuthModalSheet(
         if (activeTab == AuthSheetTab.LOGIN) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Column {
-                    FieldLabel("Correo electrónico o teléfono *")
+                    FieldLabel("Correo electrónico o usuario *")
                     OutlinedTextField(
                         value = loginEmail,
                         onValueChange = {
                             loginEmail = it
                             onClearError()
                         },
-                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        placeholder = { Text("cliente@correo.com o usuario", fontSize = 12.5.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
                         colors = karsysTextFieldColors(),
@@ -1033,7 +1067,7 @@ fun AuthModalSheet(
                 }
 
                 Column {
-                    FieldLabel("Correo o teléfono *")
+                    FieldLabel("Correo electrónico *")
                     OutlinedTextField(
                         value = regEmail,
                         onValueChange = {
@@ -1056,7 +1090,7 @@ fun AuthModalSheet(
                             regPass = it
                             onClearError()
                         },
-                        placeholder = { Text("Mínimo 4 caracteres", fontSize = 12.5.sp) },
+                        placeholder = { Text("Mínimo 8 caracteres", fontSize = 12.5.sp) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
@@ -1941,3 +1975,122 @@ private fun karsysTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = KarsysBlack,
     cursorColor = KarsysTurquoise
 )
+
+/**
+ * Modal 8: Configuración de URL del servidor backend NestJS + verificación `/ready`.
+ */
+@Composable
+fun ServerConfigModalSheet(
+    currentUrl: String,
+    isChecking: Boolean,
+    serverReachable: Boolean?,
+    onDismiss: () -> Unit,
+    onSaveAndTest: (String) -> Unit
+) {
+    var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+
+    KarsysSheetContainer(
+        title = "Conexión con Backend Karsys",
+        onDismiss = onDismiss
+    ) {
+        val statusText = when (serverReachable) {
+            true -> "Conectado · Endpoint /ready respondió correctamente."
+            false -> "Sin respuesta · Verifica que NestJS esté corriendo y accesible desde el dispositivo."
+            null -> "Ingresa la URL base del servidor GraphQL (sin /graphql)."
+        }
+        OrderInfoNoteBox(
+            title = "Estado del servidor",
+            text = statusText,
+            containerColor = if (serverReachable == true) KarsysSurfacePrimarySoft else KarsysSurfaceSubtle,
+            borderColor = if (serverReachable == true) KarsysBorderPrimary else KarsysBorderHairline,
+            textColor = KarsysTextSecondary,
+            titleColor = if (serverReachable == true) KarsysTurquoise else KarsysBlack
+        )
+
+        Column {
+            FieldLabel("URL base del servidor")
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = { Text("http://10.0.2.2:3000", fontSize = 12.5.sp) },
+                singleLine = true,
+                enabled = !isChecking,
+                shape = RoundedCornerShape(10.dp),
+                colors = karsysTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = { if (!isChecking) urlInput = "http://10.0.2.2:3000" },
+                shape = RoundedCornerShape(999.dp),
+                color = KarsysSurfaceApp,
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text(
+                    text = "Emulador (10.0.2.2)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysBlack,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+            Surface(
+                onClick = { if (!isChecking) urlInput = "http://127.0.0.1:3000" },
+                shape = RoundedCornerShape(999.dp),
+                color = KarsysSurfaceApp,
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text(
+                    text = "Localhost (adb reverse)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysBlack,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !isChecking,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Cancelar", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = { onSaveAndTest(urlInput) },
+                enabled = !isChecking && urlInput.isNotBlank(),
+                modifier = Modifier.weight(1.7f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        color = KarsysWhite,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = if (isChecking) "Probando..." else "Probar y guardar",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}

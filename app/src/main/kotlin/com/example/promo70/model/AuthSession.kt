@@ -16,7 +16,10 @@ data class AuthSession(
     val accountType: String? = null,
     val documentId: String? = null,
     val email: String? = null,
-    val demoProfileKey: String? = null
+    val demoProfileKey: String? = null,
+    val userNumericId: String? = null,
+    val partnerId: String? = null,
+    val username: String? = null
 ) {
     val isAuthenticated: Boolean
         get() = !accessToken.isNullOrBlank()

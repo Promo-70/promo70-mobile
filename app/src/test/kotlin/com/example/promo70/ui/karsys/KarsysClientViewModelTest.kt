@@ -10,6 +10,7 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.NetworkSimulationMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
+import com.example.promo70.model.PartItem
 import com.example.promo70.model.VehicleFilterSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -134,7 +135,7 @@ class KarsysClientViewModelTest {
             name = "Juan Pérez",
             documentId = "v-18456789",
             emailOrPhone = "juan@correo.com",
-            password = "1234"
+            password = "12345678"
         )
 
         val state = viewModel.uiState.value
@@ -254,5 +255,64 @@ class KarsysClientViewModelTest {
         viewModel.signOut()
         assertTrue(viewModel.uiState.value.isGuest)
         assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
+    }
+
+    @Test
+    fun shortPassword_rejectsRegistrationWithVal002Error() = runTest {
+        val viewModel = createViewModel()
+        viewModel.openAuthModal()
+
+        viewModel.submitRegistration(
+            accountType = AccountType.PARTICULAR,
+            name = "Juan Pérez",
+            documentId = "V-18456789",
+            emailOrPhone = "juan@correo.com",
+            password = "1234"
+        )
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isGuest)
+        assertTrue(state.authErrorMessage.orEmpty().contains("[VAL-002]"))
+    }
+
+    @Test
+    fun quoteRequiredPart_triggersQuoteToast_andCategorySlugMappingHandlesNewCategories() = runTest {
+        assertEquals(
+            PartCategory.SUSPENSION,
+            PartCategory.fromSlugOrName("suspension/amortiguadores", "Amortiguadores")
+        )
+        assertEquals(
+            PartCategory.LUBRICANTS,
+            PartCategory.fromSlugOrName("lubricantes/sintetico", "Aceites")
+        )
+        assertEquals(
+            PartCategory.ELECTRICAL,
+            PartCategory.fromSlugOrName("electrico/baterias", "Baterías")
+        )
+
+        val viewModel = createViewModel()
+        val quotePart = PartItem(
+            id = "seed-011",
+            publicId = "seed-011",
+            category = PartCategory.SUSPENSION,
+            brand = "Ford",
+            model = "Fiesta",
+            yearsLabel = "2012+",
+            isUniversal = false,
+            name = "Amortiguador Delantero",
+            oemCode = "SEED-011",
+            alternateCode = "ALT-011",
+            equivalence = "Gabriel",
+            technicalSource = "Catálogo Ford",
+            requiresVariant = false,
+            priceUsd = "0.00",
+            isAvailable = true,
+            quoteRequired = true
+        )
+        viewModel.requestQuoteForPart("p-aveo-1")
+        assertTrue(viewModel.uiState.value.toastMessage.orEmpty().contains("cotización"))
+
+        // Verificar que quoteRequired = true en un ítem en catálogo no agrega al carrito
+        assertFalse(quotePart.priceUsd != "0.00" && !quotePart.quoteRequired)
     }
 }

@@ -3,15 +3,34 @@ package com.example.promo70.model
 import kotlinx.serialization.Serializable
 
 /**
+ * Variante vehicular concreta (`Car` del backend) asociada a un modelo y rango de años.
+ */
+@Serializable
+data class VehicleCarVariant(
+    val carId: String,
+    val label: String,
+    val yearFrom: Int,
+    val yearTo: Int,
+    val engineCode: String = "",
+    val displacementL: String = "",
+    val transmission: String = "",
+    val versionTrim: String = ""
+)
+
+/**
  * Especificación técnica de un modelo vehicular del catálogo maestro, incluyendo su
  * variable técnica determinante cuando aplica (RN-01).
  */
+@Serializable
 data class VehicleModelSpec(
     val brand: String,
     val model: String,
     val years: List<Int>,
     val variantName: String?,
-    val variants: List<String>
+    val variants: List<String>,
+    val brandId: String? = null,
+    val modelId: String? = null,
+    val carVariants: List<VehicleCarVariant> = emptyList()
 )
 
 /**
@@ -26,7 +45,9 @@ data class SavedVehicle(
     val variantName: String? = null,
     val variantValue: String = "",
     val alias: String = "",
-    val plate: String = ""
+    val plate: String = "",
+    val carId: String? = null,
+    val backendId: String? = null
 )
 
 /**
@@ -51,7 +72,11 @@ data class ActiveVehicleFilter(
     val variantName: String? = null,
     val variantValue: String = "",
     val alias: String = "",
-    val plate: String = ""
+    val plate: String = "",
+    val brandId: String? = null,
+    val modelId: String? = null,
+    val carId: String? = null,
+    val categoryId: String? = null
 ) {
     val displayTitle: String
         get() = "$brand $model $year"

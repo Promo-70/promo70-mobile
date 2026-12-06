@@ -14,7 +14,7 @@ enum class DomainErrorCode(
     ),
     INVALID_REGISTRATION_FIELDS(
         code = "VAL-002",
-        defaultMessage = "Completa todos los campos obligatorios para registrarte (contraseña mín. 4 caracteres)."
+        defaultMessage = "Completa todos los campos obligatorios para registrarte (contraseña mín. 8 caracteres)."
     ),
     AUTH_OFFLINE_UNAVAILABLE(
         code = "AUTH-001",
@@ -31,6 +31,14 @@ enum class DomainErrorCode(
     ASSISTANT_OFFLINE_PAUSED(
         code = "IA-001",
         defaultMessage = "Sin conexión: el asistente IA se pausa, pero la búsqueda por vehículo y código sigue activa."
+    ),
+    BACKEND_UNAVAILABLE(
+        code = "NET-001",
+        defaultMessage = "No se pudo contactar con el servidor Karsys. Verifica la URL o la conexión."
+    ),
+    BACKEND_REQUEST_FAILED(
+        code = "SRV-001",
+        defaultMessage = "El servidor rechazó la operación solicitada."
     );
 
     fun formatWithDetail(customMessage: String? = null): String {

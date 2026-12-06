@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.promo70.data.local.datastore.authSessionDataStore
 import com.example.promo70.data.local.datastore.userPreferencesDataStore
+import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
@@ -62,8 +63,10 @@ import com.example.promo70.ui.karsys.components.PartCatalogCard
 import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
 import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
+import com.example.promo70.ui.karsys.components.ServerConfigModalSheet
 import com.example.promo70.ui.karsys.components.SyncOrdersDialogOverlay
 import com.example.promo70.ui.karsys.components.UnifiedSearchAndAssistantHub
+import com.example.promo70.ui.karsys.components.VariantPromptBanner
 import com.example.promo70.ui.karsys.components.VehiclePickerModalSheet
 import com.example.promo70.ui.karsys.components.VehiclesTabContent
 import com.example.promo70.ui.theme.KarsysBlack
@@ -86,7 +89,8 @@ fun KarsysClientScreen(
         val sessionRepo = DataStoreSessionRepository(appContext.authSessionDataStore)
         val clientRepo = DefaultKarsysClientRepository(
             sessionRepository = sessionRepo,
-            preferencesDataStore = appContext.userPreferencesDataStore
+            preferencesDataStore = appContext.userPreferencesDataStore,
+            remoteDataSource = KarsysRemoteDataSource()
         )
         KarsysClientViewModel(repository = clientRepo)
     }
@@ -129,13 +133,20 @@ fun KarsysClientScreen(
         onOpenAuth = { viewModel.openAuthModal() },
         onClearAuthError = viewModel::clearAuthError,
         onLogin = viewModel::submitLogin,
-        onRegister = viewModel::submitRegistration,
+        onRegister = { type, name, doc, email, pass ->
+            viewModel.submitRegistration(type, name, doc, email, pass)
+        },
         onDemoSignIn = viewModel::signInWithDemoProfile,
         onSignOut = viewModel::signOut,
         onOpenAssistant = viewModel::openAssistantModal,
         onFinishAssistantCapture = viewModel::finishAssistantCaptureAndAnalyze,
         onAddAssistantCandidate = viewModel::addAssistantCandidateToCart,
         onCloseModal = viewModel::closeModal,
+        onOpenServerConfig = viewModel::openServerConfigModal,
+        onSaveServerConfig = viewModel::updateServerUrlAndTest,
+        onSelectVariantPromptOption = viewModel::resolveVehicleSearchVariantPrompt,
+        onDeliveryAddressChange = viewModel::updateDeliveryAddress,
+        onRequestQuote = viewModel::requestQuoteForPart,
         modifier = modifier
     )
 }
@@ -193,7 +204,12 @@ fun KarsysClientScreenContent(
     onFinishAssistantCapture: () -> Unit,
     onAddAssistantCandidate: (AssistantCandidate) -> Unit,
     onCloseModal: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenServerConfig: () -> Unit = {},
+    onSaveServerConfig: (String) -> Unit = {},
+    onSelectVariantPromptOption: (VariantPromptOption) -> Unit = {},
+    onDeliveryAddressChange: (String) -> Unit = {},
+    onRequestQuote: (String) -> Unit = {}
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -202,7 +218,9 @@ fun KarsysClientScreenContent(
             Column(modifier = Modifier.fillMaxWidth()) {
                 KarsysSimulationTopBar(
                     networkMode = uiState.networkMode,
-                    onSelectMode = onSimulateNetwork
+                    onSelectMode = onSimulateNetwork,
+                    serverReachable = uiState.serverReachable,
+                    onOpenServerConfig = onOpenServerConfig
                 )
                 KarsysBrandHeader(
                     customer = uiState.customer,
@@ -210,7 +228,8 @@ fun KarsysClientScreenContent(
                 )
                 KarsysStatusAndBcvStrip(
                     isOffline = uiState.isOffline,
-                    bcvRate = uiState.currentBcvRate
+                    bcvRate = uiState.currentBcvRate,
+                    serverReachable = uiState.serverReachable
                 )
             }
         },
@@ -255,7 +274,9 @@ fun KarsysClientScreenContent(
                         onSelectCategory = onSelectCategory,
                         onConfirmPartVariant = onConfirmPartVariant,
                         onAddPartToCart = onAddPartToCart,
-                        onUpdateCartItemQty = onUpdateCartItemQty
+                        onUpdateCartItemQty = onUpdateCartItemQty,
+                        onSelectVariantPromptOption = onSelectVariantPromptOption,
+                        onRequestQuote = onRequestQuote
                     )
                 }
                 KarsysBottomTab.VEHICLES -> {
@@ -332,7 +353,8 @@ fun KarsysClientScreenContent(
                 variantError = uiState.addVehicleVariantError,
                 onClearVariantError = onClearAddVehicleVariantError,
                 onDismiss = onCloseModal,
-                onSaveVehicle = onSaveNewVehicle
+                onSaveVehicle = onSaveNewVehicle,
+                vehicleCatalog = uiState.vehicleCatalog
             )
         }
         KarsysActiveModal.QuickOrder -> {
@@ -341,7 +363,8 @@ fun KarsysClientScreenContent(
                 onDismiss = onCloseModal,
                 onUpdateItemQty = onUpdateCartItemQty,
                 onSelectDeliveryMode = onSelectDeliveryMode,
-                onSubmitOrder = onSubmitQuickOrder
+                onSubmitOrder = onSubmitQuickOrder,
+                onDeliveryAddressChange = onDeliveryAddressChange
             )
         }
         is KarsysActiveModal.Auth -> {
@@ -380,6 +403,15 @@ fun KarsysClientScreenContent(
                 onConfirmCancel = onConfirmCancelOrder
             )
         }
+        KarsysActiveModal.ServerConfig -> {
+            ServerConfigModalSheet(
+                currentUrl = uiState.serverBaseUrl,
+                isChecking = uiState.isCheckingServer,
+                serverReachable = uiState.serverReachable,
+                onDismiss = onCloseModal,
+                onSaveAndTest = onSaveServerConfig
+            )
+        }
     }
 }
 
@@ -395,7 +427,9 @@ private fun CatalogTabList(
     onSelectCategory: (PartCategory) -> Unit,
     onConfirmPartVariant: (partId: String, variantValue: String) -> Unit,
     onAddPartToCart: (String) -> Unit,
-    onUpdateCartItemQty: (index: Int, delta: Int) -> Unit
+    onUpdateCartItemQty: (index: Int, delta: Int) -> Unit,
+    onSelectVariantPromptOption: (VariantPromptOption) -> Unit,
+    onRequestQuote: (String) -> Unit
 ) {
     val displayedParts = uiState.filteredCatalogParts
 
@@ -430,6 +464,16 @@ private fun CatalogTabList(
                 selectedCategory = uiState.activeCategory,
                 onSelectCategory = onSelectCategory
             )
+        }
+
+        val variantPrompt = uiState.pendingVariantPrompt
+        if (variantPrompt != null) {
+            item {
+                VariantPromptBanner(
+                    prompt = variantPrompt,
+                    onSelectOption = onSelectVariantPromptOption
+                )
+            }
         }
 
         item {
@@ -473,7 +517,9 @@ private fun CatalogTabList(
                     onConfirmVariant = { chosen -> onConfirmPartVariant(part.id, chosen) },
                     onAddToCart = { onAddPartToCart(part.id) },
                     onIncrementCart = { idx -> onUpdateCartItemQty(idx, 1) },
-                    onDecrementCart = { idx -> onUpdateCartItemQty(idx, -1) }
+                    onDecrementCart = { idx -> onUpdateCartItemQty(idx, -1) },
+                    vehicleCatalog = uiState.vehicleCatalog,
+                    onRequestQuote = { onRequestQuote(part.id) }
                 )
             }
         }

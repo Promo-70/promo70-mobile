@@ -13,6 +13,7 @@ android {
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
+    buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3000\"")
   }
 
   buildTypes {
@@ -28,7 +29,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 
@@ -87,4 +88,8 @@ dependencies {
   implementation(libs.androidx.datastore)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.kotlinx.serialization.json)
+
+  // Networking (OkHttp)
+  implementation(libs.okhttp)
+  testImplementation(libs.okhttp.mockwebserver)
 }

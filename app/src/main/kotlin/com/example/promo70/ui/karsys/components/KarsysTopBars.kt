@@ -62,7 +62,9 @@ import com.example.promo70.ui.theme.KarsysWhite
 fun KarsysSimulationTopBar(
     networkMode: NetworkSimulationMode,
     onSelectMode: (NetworkSimulationMode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverReachable: Boolean? = null,
+    onOpenServerConfig: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -73,27 +75,69 @@ fun KarsysSimulationTopBar(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (networkMode == NetworkSimulationMode.OFFLINE) {
-                            KarsysBurgundy
-                        } else {
-                            KarsysTurquoise
-                        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (networkMode == NetworkSimulationMode.OFFLINE) {
+                                KarsysBurgundy
+                            } else {
+                                KarsysTurquoise
+                            }
+                        )
+                )
+                Text(
+                    text = "Karsys Mobile · Entorno de demostración",
+                    color = KarsysWhite.copy(alpha = 0.88f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            val apiDotColor = when (serverReachable) {
+                true -> KarsysTurquoise
+                false -> KarsysBurgundy
+                null -> KarsysSilverGray
+            }
+            Surface(
+                onClick = onOpenServerConfig,
+                shape = RoundedCornerShape(999.dp),
+                color = KarsysWhite.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, KarsysSilverGray.copy(alpha = 0.30f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(apiDotColor)
                     )
-            )
-            Text(
-                text = "Karsys Mobile · Entorno de demostración",
-                color = KarsysWhite.copy(alpha = 0.88f),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+                    Text(
+                        text = "API / Servidor",
+                        color = KarsysWhite.copy(alpha = 0.92f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
 
         Row(
@@ -237,7 +281,8 @@ fun KarsysBrandHeader(
 fun KarsysStatusAndBcvStrip(
     isOffline: Boolean,
     bcvRate: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverReachable: Boolean? = null
 ) {
     val containerColor = if (isOffline) KarsysSurfaceSecondarySoft else KarsysWhite
     val borderColor = if (isOffline) KarsysBorderSecondary else KarsysBorderHairline
@@ -274,16 +319,19 @@ fun KarsysStatusAndBcvStrip(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(KarsysTurquoise)
+                                .background(
+                                    if (serverReachable == true) KarsysTurquoise else KarsysSilverGray
+                                )
                         )
                     }
                 }
+                val statusLabel = when {
+                    isOffline -> "Sin conexión · Stock estimado (08:30)"
+                    serverReachable == true -> "Backend conectado · Catálogo en vivo"
+                    else -> "Modo local / sin servidor"
+                }
                 Text(
-                    text = if (isOffline) {
-                        "Sin conexión · Stock estimado (08:30)"
-                    } else {
-                        "Catálogo verificado en tiempo real"
-                    },
+                    text = statusLabel,
                     color = statusTextColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,

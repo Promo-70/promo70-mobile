@@ -57,6 +57,9 @@ import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.VehicleFilterSource
+import com.example.promo70.model.VehicleModelSpec
+import com.example.promo70.ui.karsys.VariantPromptOption
+import com.example.promo70.ui.karsys.VariantPromptState
 import com.example.promo70.ui.theme.GgSansFontFamily
 import com.example.promo70.ui.theme.KarsysBlack
 import com.example.promo70.ui.theme.KarsysBorderDefault
@@ -499,6 +502,67 @@ fun CategoryFilterRow(
 }
 
 /**
+ * Banner interactivo para resolver desambiguación `VariantRequired` del backend (RN-01).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VariantPromptBanner(
+    prompt: VariantPromptState,
+    onSelectOption: (VariantPromptOption) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = KarsysSurfaceSecondarySoft,
+        border = BorderStroke(1.dp, KarsysBorderSecondary),
+        shadowElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "CONFIRMA TU VARIANTE (${prompt.variable.uppercase()})",
+                color = KarsysBurgundy,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp
+            )
+            Text(
+                text = "Para garantizar compatibilidad exacta (RN-01), selecciona ${prompt.variable}:",
+                color = KarsysBlack,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                prompt.options.forEach { option ->
+                    Surface(
+                        onClick = { onSelectOption(option) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = KarsysWhite,
+                        border = BorderStroke(1.dp, KarsysBurgundy)
+                    ) {
+                        Text(
+                            text = option.label,
+                            color = KarsysBurgundy,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Tarjeta comercial de repuesto automotriz con ilustración técnica, chips de compatibilidad,
  * selector inline de variable determinante (RN-01), códigos OEM/Alterno/Equivalente,
  * fuente técnica verificada (RN-02) y precios bimonetarios exactos (RN-04).
@@ -516,14 +580,26 @@ fun PartCatalogCard(
     onAddToCart: () -> Unit,
     onIncrementCart: (Int) -> Unit,
     onDecrementCart: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    vehicleCatalog: List<VehicleModelSpec> = KarsysSyntheticCatalog.vehicleCatalog,
+    onRequestQuote: () -> Unit = {}
 ) {
-    val modelSpec = remember(part.brand, part.model, part.isUniversal) {
-        if (part.isUniversal) null else KarsysSyntheticCatalog.findVehicleSpec(part.brand, part.model)
+    val modelSpec = remember(part.brand, part.model, part.isUniversal, vehicleCatalog) {
+        if (part.isUniversal) {
+            null
+        } else {
+            vehicleCatalog.firstOrNull {
+                it.brand.equals(part.brand, ignoreCase = true) &&
+                    it.model.equals(part.model, ignoreCase = true)
+            } ?: KarsysSyntheticCatalog.findVehicleSpec(part.brand, part.model)
+        }
     }
-    val variantName = modelSpec?.variantName
-    val variantOptions = modelSpec?.variants.orEmpty()
-    val needsVariantInput = part.requiresVariant && variantName != null && confirmedVariant.isBlank()
+    val variantName = part.determinantVariableName ?: modelSpec?.variantName
+    val variantOptions = part.determinantOptions.ifEmpty { modelSpec?.variants.orEmpty() }
+    val needsVariantInput = part.requiresVariant &&
+        variantName != null &&
+        confirmedVariant.isBlank() &&
+        variantOptions.isNotEmpty()
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -680,51 +756,89 @@ fun PartCatalogCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = BimonetaryCalculator.formatUsd(part.priceUsd),
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = KarsysBlack
-                        )
-                        Text(
-                            text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = KarsysTextSecondary
-                        )
-                    }
-
-                    if (inCartQuantity > 0 && cartEntryIndex >= 0) {
-                        InlineCartQuantityStepper(
-                            quantity = inCartQuantity,
-                            onDecrement = { onDecrementCart(cartEntryIndex) },
-                            onIncrement = { onIncrementCart(cartEntryIndex) }
-                        )
-                    } else {
-                        val isEnabled = part.isAvailable && !needsVariantInput
-                        val buttonText = when {
-                            !part.isAvailable -> "Agotado"
-                            needsVariantInput -> "Elige $variantName"
-                            else -> "+ Agregar"
+                    if (part.quoteRequired) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Precio por cotizar",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = KarsysBlack
+                            )
+                            Text(
+                                text = "Solicita cotización para confirmar monto",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = KarsysTextSecondary
+                            )
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Button(
-                            onClick = onAddToCart,
-                            enabled = isEnabled,
+                            onClick = onRequestQuote,
+                            enabled = part.isAvailable,
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = KarsysTurquoise,
+                                containerColor = KarsysBlack,
                                 contentColor = KarsysWhite,
                                 disabledContainerColor = KarsysSurfaceSubtle,
                                 disabledContentColor = KarsysSilverGray
                             )
                         ) {
                             Text(
-                                text = buttonText,
-                                fontSize = 12.5.sp,
+                                text = if (part.isAvailable) "Solicitar cotización" else "Agotado",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    } else {
+                        Column {
+                            Text(
+                                text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = KarsysBlack
+                            )
+                            Text(
+                                text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KarsysTextSecondary
+                            )
+                        }
+
+                        if (inCartQuantity > 0 && cartEntryIndex >= 0) {
+                            InlineCartQuantityStepper(
+                                quantity = inCartQuantity,
+                                onDecrement = { onDecrementCart(cartEntryIndex) },
+                                onIncrement = { onIncrementCart(cartEntryIndex) }
+                            )
+                        } else {
+                            val isEnabled = part.isAvailable && !needsVariantInput
+                            val buttonText = when {
+                                !part.isAvailable -> "Agotado"
+                                needsVariantInput -> "Elige $variantName"
+                                else -> "+ Agregar"
+                            }
+                            Button(
+                                onClick = onAddToCart,
+                                enabled = isEnabled,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KarsysTurquoise,
+                                    contentColor = KarsysWhite,
+                                    disabledContainerColor = KarsysSurfaceSubtle,
+                                    disabledContentColor = KarsysSilverGray
+                                )
+                            ) {
+                                Text(
+                                    text = buttonText,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

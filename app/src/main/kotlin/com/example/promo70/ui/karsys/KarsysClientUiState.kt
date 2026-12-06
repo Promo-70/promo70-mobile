@@ -1,5 +1,6 @@
 package com.example.promo70.ui.karsys
 
+import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.ActiveVehicleFilter
 import com.example.promo70.model.AssistantInputMode
@@ -14,6 +15,7 @@ import com.example.promo70.model.PartItem
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
+import com.example.promo70.model.VehicleModelSpec
 
 /**
  * Pestañas inferiores principales de la aplicación móvil de clientes Karsys.
@@ -52,7 +54,35 @@ enum class AssistantStage {
 }
 
 /**
- * Hojas modales inferiores (`BottomSheet`) disponibles en el flujo del prototipo.
+ * Opción de desambiguación solicitada por `searchByVehicle` (`VariantRequired`).
+ */
+data class VariantPromptOption(
+    val value: String,
+    val label: String
+)
+
+/**
+ * Solicitud pendiente de desambiguación (`VEHICLE` / `TECHNICAL`) del backend (RN-01).
+ */
+data class VariantPromptState(
+    val kind: String,
+    val field: String,
+    val variable: String,
+    val options: List<VariantPromptOption>
+)
+
+/**
+ * Categoría recuperada del backend para vincular filtros `searchByVehicle(categoryId)`.
+ */
+data class BackendCategoryRef(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val determinantVariableName: String? = null
+)
+
+/**
+ * Hojas modales inferiores (`BottomSheet`) disponibles en el flujo de la app.
  */
 sealed interface KarsysActiveModal {
     data object None : KarsysActiveModal
@@ -70,6 +100,7 @@ sealed interface KarsysActiveModal {
         val response: AssistantQueryResponse? = null
     ) : KarsysActiveModal
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
+    data object ServerConfig : KarsysActiveModal
 }
 
 /**
@@ -78,6 +109,10 @@ sealed interface KarsysActiveModal {
 data class KarsysClientUiState(
     val networkMode: NetworkSimulationMode = NetworkSimulationMode.ONLINE_OK,
     val isSyncingOrders: Boolean = false,
+    val isLoadingCatalog: Boolean = false,
+    val isCheckingServer: Boolean = false,
+    val serverBaseUrl: String = "http://10.0.2.2:3000",
+    val serverReachable: Boolean? = null,
     val activeTab: KarsysBottomTab = KarsysBottomTab.CATALOG,
     val currentBcvRate: String = BimonetaryCalculator.RATE_BCV_BASE,
     val customer: CustomerProfile? = null,
@@ -85,6 +120,11 @@ data class KarsysClientUiState(
     val repeatHistory: List<RepeatPurchaseRecord> = emptyList(),
     val orders: List<SalesOrder> = emptyList(),
     val partsCatalog: List<PartItem> = emptyList(),
+    val vehicleCatalog: List<VehicleModelSpec> = KarsysSyntheticCatalog.vehicleCatalog,
+    val backendCategories: List<BackendCategoryRef> = emptyList(),
+    val vehicleSearchParts: List<PartItem>? = null,
+    val remoteCodeSearchParts: List<PartItem>? = null,
+    val pendingVariantPrompt: VariantPromptState? = null,
     val activeVehicleFilter: ActiveVehicleFilter? = null,
     val activeCategory: PartCategory = PartCategory.ALL,
     val inlinePartVariants: Map<String, String> = emptyMap(),
@@ -92,6 +132,7 @@ data class KarsysClientUiState(
     val cartItems: List<CartItem> = emptyList(),
     val cartContextLabel: String = DEFAULT_CART_CONTEXT,
     val selectedDeliveryMode: DeliveryMode = DeliveryMode.STORE_PICKUP,
+    val deliveryAddress: String = "",
     val activeModal: KarsysActiveModal = KarsysActiveModal.None,
     val authErrorMessage: String? = null,
     val addVehicleVariantError: String? = null,
@@ -109,20 +150,35 @@ data class KarsysClientUiState(
     val filteredCatalogParts: List<PartItem>
         get() {
             val query = searchQuery.trim().lowercase()
+            val normalizedCodeQuery = query.replace("-", "").replace(" ", "")
+
+            if (query.isNotEmpty() && remoteCodeSearchParts != null) {
+                val merged = (remoteCodeSearchParts + partsCatalog).distinctBy { it.publicId }
+                return merged.filter { part ->
+                    val matchesRemoteHit = remoteCodeSearchParts.any { it.publicId == part.publicId }
+                    val matchesLocalText = partMatchesText(part, query, normalizedCodeQuery)
+                    val matchesCategory = partMatchesCategory(part, activeCategory)
+                    val matchesVehicle = activeVehicleFilter?.let { filter ->
+                        partMatchesVehicle(part, filter)
+                    } ?: true
+                    (matchesRemoteHit || matchesLocalText) && matchesCategory && matchesVehicle
+                }
+            }
+
+            if (activeVehicleFilter != null && vehicleSearchParts != null) {
+                return vehicleSearchParts.filter { part ->
+                    partMatchesCategory(part, activeCategory) &&
+                        (query.isEmpty() || partMatchesText(part, query, normalizedCodeQuery))
+                }
+            }
+
             return partsCatalog.filter { part ->
                 val matchesVehicle = activeVehicleFilter?.let { filter ->
-                    part.isUniversal || (part.brand == filter.brand && part.model == filter.model)
+                    partMatchesVehicle(part, filter)
                 } ?: true
 
-                val matchesCategory = activeCategory == PartCategory.ALL || part.category == activeCategory
-
-                val matchesSearch = query.isEmpty() ||
-                    part.name.lowercase().contains(query) ||
-                    part.oemCode.lowercase().contains(query) ||
-                    part.alternateCode.lowercase().contains(query) ||
-                    part.equivalence.lowercase().contains(query) ||
-                    part.brand.lowercase().contains(query) ||
-                    part.model.lowercase().contains(query)
+                val matchesCategory = partMatchesCategory(part, activeCategory)
+                val matchesSearch = query.isEmpty() || partMatchesText(part, query, normalizedCodeQuery)
 
                 matchesVehicle && matchesCategory && matchesSearch
             }
@@ -171,6 +227,38 @@ data class KarsysClientUiState(
             return filter.variantValue
         }
         return inlinePartVariants[part.id].orEmpty()
+    }
+
+    private fun partMatchesVehicle(part: PartItem, filter: ActiveVehicleFilter): Boolean {
+        if (part.isUniversal) return true
+        if (filter.carId != null && filter.carId in part.compatibleCarIds) return true
+        if (part.brand == filter.brand && part.model == filter.model) return true
+        return part.compatibleVehiclesLabel.contains("${filter.brand} ${filter.model}", ignoreCase = true)
+    }
+
+    private fun partMatchesCategory(part: PartItem, category: PartCategory): Boolean {
+        return when (category) {
+            PartCategory.ALL -> true
+            PartCategory.UNIVERSAL -> part.isUniversal || part.category == PartCategory.UNIVERSAL
+            else -> part.category == category
+        }
+    }
+
+    private fun partMatchesText(
+        part: PartItem,
+        query: String,
+        normalizedCodeQuery: String
+    ): Boolean {
+        val normOem = part.oemCode.lowercase().replace("-", "").replace(" ", "")
+        val normAlt = part.alternateCode.lowercase().replace("-", "").replace(" ", "")
+        return part.name.lowercase().contains(query) ||
+            part.oemCode.lowercase().contains(query) ||
+            part.alternateCode.lowercase().contains(query) ||
+            part.equivalence.lowercase().contains(query) ||
+            part.brand.lowercase().contains(query) ||
+            part.model.lowercase().contains(query) ||
+            part.manufacturerBrand.lowercase().contains(query) ||
+            (normalizedCodeQuery.isNotEmpty() && (normOem.contains(normalizedCodeQuery) || normAlt.contains(normalizedCodeQuery)))
     }
 
     companion object {
