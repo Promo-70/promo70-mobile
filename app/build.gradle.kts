@@ -1,8 +1,55 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+fun parseDotEnv(raw: String?): Map<String, String> {
+  if (raw.isNullOrBlank()) return emptyMap()
+  return raw.lineSequence()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+    .associate { line ->
+      val idx = line.indexOf('=')
+      val key = line.substring(0, idx).trim()
+      val value = line.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+      key to value
+    }
+}
+
+fun parsePropertiesText(raw: String?): Map<String, String> {
+  if (raw.isNullOrBlank()) return emptyMap()
+  val props = Properties()
+  props.load(StringReader(raw))
+  return props.stringPropertyNames().associateWith { props.getProperty(it) }
+}
+
+val dotEnvValues = parseDotEnv(
+  providers.fileContents(rootProject.layout.projectDirectory.file(".env")).asText.orNull
+)
+val localPropertiesValues = parsePropertiesText(
+  providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
+)
+
+fun resolveLocalConfig(key: String, defaultValue: String): String {
+  return listOf(
+    dotEnvValues[key],
+    localPropertiesValues[key],
+    providers.gradleProperty(key).orNull,
+    providers.environmentVariable(key).orNull
+  ).firstOrNull { !it.isNullOrBlank() } ?: defaultValue
+}
+
+fun asBuildConfigString(value: String): String {
+  val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+  return "\"$escaped\""
+}
+
+val apiBaseUrl = resolveLocalConfig("KARSYS_API_BASE_URL", "http://10.0.2.2:3000")
+val demoAccountPassword = resolveLocalConfig("KARSYS_DEMO_PASSWORD", "KarsysDemo2026!")
 
 android {
   namespace = "com.example.promo70"
@@ -13,7 +60,8 @@ android {
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
-    buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3000\"")
+    buildConfigField("String", "API_BASE_URL", asBuildConfigString(apiBaseUrl))
+    buildConfigField("String", "DEMO_ACCOUNT_PASSWORD", asBuildConfigString(demoAccountPassword))
   }
 
   buildTypes {

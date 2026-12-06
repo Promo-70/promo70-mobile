@@ -31,3 +31,31 @@ Aplicación móvil Android nativa para clientes de **Karsys Motriz** (*"Su aliad
    - Encolamiento local de pedidos como `Pendiente de envío` con identificador **`UUIDv7`** (`UuidV7Generator`) y sincronización automática idempotente contra el backend GraphQL (`Unidades reservadas` o `En revisión por cambio` `[SE-002]` ante conflictos reales).
 5. **Flujo Completo de 4 Pestañas + Auth Gate:**
    - **Catálogo**, **Mis Vehículos**, **Repetir** (recompra rápida en un toque) y **Pedidos** (con badge de atención y cancelación), incluyendo perfiles rápidos de demostración (*María Gómez · Particular* y *Taller Mecánico Carlos · Flota*).
+
+---
+
+## ⚙️ Configuración de Entorno y Conexión al Backend
+
+Este proyecto es colaborativo; cada desarrollador mantiene su configuración local fuera de Git usando `.env`:
+
+1. **Crear el archivo `.env` local en `promo70-mobile`:**
+   ```bash
+   cp .env.example .env
+   ```
+   Ajusta `KARSYS_API_BASE_URL` según tu dispositivo (`http://10.0.2.2:3000` para emulador Android o `http://<TU_IP_LOCAL>:3000` para teléfono físico). Gradle lee `.env` (o `local.properties`) automáticamente al compilar `BuildConfig`.
+
+2. **Levantar el backend (`promo70-backend`):**
+   Usa las variables de referencia incluidas en [`.env.example`](.env.example) dentro de `promo70-backend/.env` (generando tu propio `AUTH_ACCESS_TOKEN_KEY` con `openssl rand -base64 48`):
+   ```bash
+   # Opción A: Docker Compose (PostgreSQL 18 + pgvector + API)
+   docker compose up -d
+   docker compose exec api pnpm db:seed
+
+   # Opción B: Solo DB en Docker + API local
+   docker compose up -d db
+   pnpm install
+   pnpm db:migrate:deploy
+   pnpm db:seed
+   pnpm start:dev
+   ```
+   También puedes cambiar la URL del backend en tiempo de ejecución tocando la franja superior de estado dentro de la app (`GET /ready`).

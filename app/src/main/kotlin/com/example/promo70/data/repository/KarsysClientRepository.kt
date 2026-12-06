@@ -360,7 +360,7 @@ class DefaultKarsysClientRepository(
         if (remote != null) {
             val baseUrl = getServerBaseUrl()
             val demoEmail = seed.profile.email.lowercase()
-            val demoPass = "KarsysDemo2026!"
+            val demoPass = BuildConfig.DEMO_ACCOUNT_PASSWORD
             val demoUsername = if (demoKey == "taller") "taller.carlos" else "maria.gomez"
 
             val bundle = try {
