@@ -1,60 +1,33 @@
-# Promo70 Mobile - Arquitectura MVVM con Jetpack Compose
+# Karsys Mobile (Clientes) · Promo 70
 
-Maquetado base de una aplicación Android moderna desarrollada en **Kotlin** utilizando **Jetpack Compose** (Material 3) y el patrón de arquitectura **MVVM (Model-View-ViewModel)**.
-
----
-
-## 🏛️ Estructura del Proyecto y Capas MVVM
-
-```
-app/src/main/kotlin/com/example/promo70/
-├── model/                               # 📦 MODEL (Entidades de dominio)
-│   ├── PromoItem.kt                     # Modelo de datos de la promoción/producto
-│   └── PromoCategory.kt                 # Enumeración de categorías
-│
-├── data/                                # 💾 DATA LAYER (Datos y repositorios)
-│   └── repository/
-│       ├── PromoRepository.kt           # Contrato/Interface del repositorio
-│       └── FakePromoRepository.kt       # Implementación simulada reactiva (Flow/StateFlow)
-│
-├── ui/                                  # 🎨 VIEW & VIEWMODEL
-│   ├── components/                      # Componentes reutilizables de UI
-│   │   ├── PromoCard.kt                 # Tarjeta con información, descuentos y favoritos
-│   │   ├── PromoSearchBar.kt            # Barra de búsqueda con limpieza de texto
-│   │   ├── CategoryFilterChips.kt       # Filtros horizontales por categoría
-│   │   └── PromoBottomBar.kt            # Barra de navegación inferior con badges
-│   │
-│   ├── home/                            # Feature Home
-│   │   ├── PromoHomeUiState.kt          # Estado inmutable de la pantalla (UiState)
-│   │   ├── PromoHomeViewModel.kt        # ViewModel (gestión de estado y eventos)
-│   │   └── PromoHomeScreen.kt           # Composables Stateful y Stateless + Previews
-│   │
-│   └── theme/                           # Estilos, colores y tipografía Material 3
-│       ├── Color.kt
-│       ├── Theme.kt
-│       └── Type.kt
-│
-├── Navigation.kt                        # Configuración de navegación con Navigation 3
-└── MainActivity.kt                      # Punto de entrada de la aplicación
-```
+Aplicación móvil Android nativa para clientes de **Karsys Motriz** (*"Su aliado en repuestos y soluciones"*), implementada sobre el prototipo interactivo de clientes y alineada a las métricas del **Manual de Software - Arquitectura y estándares v1.1** (UCLA · SI-10254).
 
 ---
 
-## 🧩 Implementación del Patrón MVVM
+## 🎨 Identidad Visual y Estándares Aplicados
 
-### 1. Modelo (`Model`)
-- **[`PromoItem`](file:///C:/Users/EQUIPO/Documents/promo70-mobile/app/src/main/kotlin/com/example/promo70/model/PromoItem.kt)**: Representa el elemento de oferta con propiedades como título, descripción, precios, porcentaje de descuento, categoría, calificación y estado de favorito.
-- **[`PromoRepository`](file:///C:/Users/EQUIPO/Documents/promo70-mobile/app/src/main/kotlin/com/example/promo70/data/repository/PromoRepository.kt)** y **[`FakePromoRepository`](file:///C:/Users/EQUIPO/Documents/promo70-mobile/app/src/main/kotlin/com/example/promo70/data/repository/FakePromoRepository.kt)**: Gestionan el flujo asíncrono de datos (`Flow<List<PromoItem>>`) y operaciones como actualizar favoritos o refrescar datos.
+- **Tipografía Oficial:** Familia **`gg sans`** (`Regular`, `Medium`, `SemiBold`, `Bold`) integrada en `app/src/main/res/font/`.
+- **Paleta Oficial Centralizada (`Color.kt`):**
+  - `KarsysTurquoise` (`#007A93`), `KarsysBurgundy` (`#6B0F1A`), `KarsysSilverGray` (`#9BA3AB`), `KarsysWhite` (`#FFFFFF`), `KarsysBlack` (`#0A0A0A`) y tokens semánticos derivados sin colores hexadecimales dispersos.
+- **Nomenclatura e Idioma:** Código y símbolos estrictamente en **inglés**, interfaz de usuario y catálogo de errores normalizados (`ÁREA-NNN`) en **español neutro**, y documentación `KDoc` en **español**.
+- **Persistencia Local con Jetpack DataStore + Android Keystore:**
+  - Sesión y credenciales cifradas con `AES-256-GCM` en hardware (`AndroidKeyStoreCryptoManager` + `EncryptedAuthSessionSerializer` + `DataStoreSessionRepository`).
+  - Vehículos guardados, historial de recompra y cola local de pedidos offline persistidos en `userPreferencesDataStore`.
 
-### 2. ViewModel (`ViewModel`)
-- **[`PromoHomeViewModel`](file:///C:/Users/EQUIPO/Documents/promo70-mobile/app/src/main/kotlin/com/example/promo70/ui/home/PromoHomeViewModel.kt)**:
-  - Expone un flujo de estado inmutable `uiState: StateFlow<PromoHomeUiState>`.
-  - Procesa eventos del usuario (cambio en búsqueda, selección de categoría, cambio de pestaña, toggle de favorito y pull-to-refresh).
-  - Maneja la concurrencia a través de `viewModelScope`.
+---
 
-### 3. Vista (`View` con Jetpack Compose)
-- **[`PromoHomeScreen`](file:///C:/Users/EQUIPO/Documents/promo70-mobile/app/src/main/kotlin/com/example/promo70/ui/home/PromoHomeScreen.kt)**:
-  - **Stateful**: Conecta el `ViewModel` mediante `collectAsStateWithLifecycle()` y propaga eventos.
-  - **Stateless**: Recibe únicamente el estado (`PromoHomeUiState`) y callbacks (Unidirectional Data Flow - UDF).
-  - Manejo integral de estados: Carga (`Loading`), Error (`Error`), Vacío (`Empty`) y Lista con datos (`Success`).
-  - Navegación inferior con pestañas (Inicio, Favoritos con contador en badge, Perfil).
+## 🧩 Módulos y Reglas de Negocio Implementadas
+
+1. **Catálogo Abierto y Compatibilidad Vehicular (`RN-01`, `RN-02`, `RN-19`, `RN-24`):**
+   - Navegación sin exigir inicio de sesión, filtro rápido por Marca/Modelo/Año/Variante o desde **Mis Vehículos**.
+   - Validación inline obligatoria de **variable técnica determinante** (`Motorización`, `Tipo de caja`) antes de permitir agregar al carrito (`[CAT-001]`).
+   - Ilustraciones vectoriales técnicas en Compose `Canvas`, grilla `OEM / Alterno / Equivalente` y cita de fuente técnica documentada (`Catálogo Brembo 2025`, `Gates`, `Aisin`, `Denso`, etc.).
+2. **Economía Bimonetaria Exacta (`RN-04`, `RN-05`):**
+   - Cálculo exacto con `BigDecimal` (`BimonetaryCalculator`) sobre montos `Decimal` en texto (`USD` + `VES` a tasa oficial BCV) y congelamiento de `rateSnapshot` en cada pedido.
+3. **Asistente IA Multimodal (`RN-03`, `RNF-09`):**
+   - Simulación interactiva de consulta por **Voz** y reconocimiento por **Foto de pieza**, con indicadores de confianza (`% match`), advertencia preventiva en rango `[0.50, 0.70)`, cita de fuente y degradación limpia cuando no hay red (`[IA-001]`).
+4. **Continuidad Sin Conexión e Idempotencia (`RN-17`, `RNF-01`, `RNF-04`):**
+   - Barra superior de simulación (`En línea`, `Sin conexión`, `Reconectar (Conflicto)`).
+   - Encolamiento local de pedidos como `Pendiente de envío` con identificador **`UUIDv7`** (`UuidV7Generator`) y conciliación automática a `Unidades reservadas` o `En revisión por cambio` (`[SE-002]`).
+5. **Flujo Completo de 4 Pestañas + Auth Gate:**
+   - **Catálogo**, **Mis Vehículos**, **Repetir** (recompra rápida en un toque) y **Pedidos** (con badge de atención y cancelación), incluyendo perfiles rápidos de demostración (*María Gómez · Particular* y *Taller Mecánico Carlos · Flota*).

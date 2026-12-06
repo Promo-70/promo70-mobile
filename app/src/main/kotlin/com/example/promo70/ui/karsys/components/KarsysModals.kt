@@ -1,0 +1,1943 @@
+package com.example.promo70.ui.karsys.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.promo70.data.repository.KarsysSyntheticCatalog
+import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.model.AccountType
+import com.example.promo70.model.AssistantCandidate
+import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.DeliveryMode
+import com.example.promo70.model.PartCategory
+import com.example.promo70.model.PartItem
+import com.example.promo70.model.VehicleFilterSource
+import com.example.promo70.ui.karsys.AssistantStage
+import com.example.promo70.ui.karsys.AuthSheetTab
+import com.example.promo70.ui.karsys.KarsysActiveModal
+import com.example.promo70.ui.karsys.KarsysClientUiState
+import com.example.promo70.ui.karsys.PendingAuthAction
+import com.example.promo70.ui.theme.KarsysBlack
+import com.example.promo70.ui.theme.KarsysBorderDefault
+import com.example.promo70.ui.theme.KarsysBorderHairline
+import com.example.promo70.ui.theme.KarsysBorderPrimary
+import com.example.promo70.ui.theme.KarsysBorderSecondary
+import com.example.promo70.ui.theme.KarsysBurgundy
+import com.example.promo70.ui.theme.KarsysModalOverlay
+import com.example.promo70.ui.theme.KarsysSilverGray
+import com.example.promo70.ui.theme.KarsysSurfaceApp
+import com.example.promo70.ui.theme.KarsysSurfacePrimarySoft
+import com.example.promo70.ui.theme.KarsysSurfaceSecondarySoft
+import com.example.promo70.ui.theme.KarsysSurfaceSubtle
+import com.example.promo70.ui.theme.KarsysTextMuted
+import com.example.promo70.ui.theme.KarsysTextSecondary
+import com.example.promo70.ui.theme.KarsysTurquoise
+import com.example.promo70.ui.theme.KarsysWhite
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Superposición modal de sincronización de pedidos e inventario al reconectar.
+ */
+@Composable
+fun SyncOrdersDialogOverlay() {
+    Dialog(onDismissRequest = {}) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = KarsysWhite,
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = KarsysTurquoise,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+                Text(
+                    text = "Sincronizando pedidos...",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "Verificando disponibilidad en inventario y tasa BCV vigente.",
+                    fontSize = 12.5.sp,
+                    color = KarsysTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun KarsysSheetContainer(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = KarsysWhite,
+        scrimColor = KarsysModalOverlay,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(KarsysSurfaceSubtle)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cerrar",
+                        tint = KarsysBlack,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            content()
+        }
+    }
+}
+
+/**
+ * Modal 1: Filtrar o elegir vehículo (Consulta libre sin cuenta o Mis Vehículos).
+ */
+@Composable
+fun VehiclePickerModalSheet(
+    uiState: KarsysClientUiState,
+    onDismiss: () -> Unit,
+    onApplyQuickFilter: (brand: String, model: String, year: Int, variantValue: String) -> Unit,
+    onPickSavedVehicle: (String) -> Unit,
+    onResetFilter: () -> Unit
+) {
+    val hasSaved = !uiState.isGuest && uiState.savedVehicles.isNotEmpty()
+    var mode by remember(hasSaved, uiState.activeVehicleFilter) {
+        mutableStateOf(
+            if (hasSaved && uiState.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
+                "SAVED"
+            } else {
+                "QUICK"
+            }
+        )
+    }
+
+    val brands = remember { KarsysSyntheticCatalog.availableBrands() }
+    var selectedBrand by remember {
+        mutableStateOf(uiState.activeVehicleFilter?.brand ?: brands.first())
+    }
+    val modelsForBrand = remember(selectedBrand) {
+        KarsysSyntheticCatalog.modelsForBrand(selectedBrand)
+    }
+    var selectedModel by remember(selectedBrand) {
+        val currentModel = uiState.activeVehicleFilter?.model
+        mutableStateOf(
+            modelsForBrand.firstOrNull { it.model == currentModel }?.model
+                ?: modelsForBrand.first().model
+        )
+    }
+    val currentSpec = remember(selectedBrand, selectedModel) {
+        KarsysSyntheticCatalog.findVehicleSpec(selectedBrand, selectedModel)
+            ?: modelsForBrand.first()
+    }
+    var selectedYear by remember(currentSpec) {
+        val filterYear = uiState.activeVehicleFilter?.year
+        mutableIntStateOf(
+            if (filterYear != null && filterYear in currentSpec.years) {
+                filterYear
+            } else {
+                currentSpec.years.first()
+            }
+        )
+    }
+    var selectedVariant by remember(currentSpec) {
+        val filterVar = uiState.activeVehicleFilter?.variantValue.orEmpty()
+        mutableStateOf(if (filterVar in currentSpec.variants) filterVar else "")
+    }
+    var savedSearchQuery by remember { mutableStateOf("") }
+
+    KarsysSheetContainer(
+        title = "Filtrar por vehículo",
+        onDismiss = onDismiss
+    ) {
+        if (hasSaved) {
+            SegmentedSelector(
+                leftLabel = "Consulta libre",
+                rightLabel = "Mis Vehículos",
+                isLeftSelected = mode == "QUICK",
+                onSelectLeft = { mode = "QUICK" },
+                onSelectRight = { mode = "SAVED" }
+            )
+        }
+
+        if (mode == "QUICK") {
+            Text(
+                text = "Verifica compatibilidad al instante sin necesidad de iniciar sesión ni guardar el carro.",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                DropdownSelectorField(
+                    label = "Marca",
+                    selectedText = selectedBrand,
+                    options = brands,
+                    onSelect = { selectedBrand = it },
+                    modifier = Modifier.weight(1f)
+                )
+                DropdownSelectorField(
+                    label = "Modelo",
+                    selectedText = selectedModel,
+                    options = modelsForBrand.map { it.model },
+                    onSelect = { selectedModel = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                DropdownSelectorField(
+                    label = "Año",
+                    selectedText = selectedYear.toString(),
+                    options = currentSpec.years.map { it.toString() },
+                    onSelect = { selectedYear = it.toIntOrNull() ?: currentSpec.years.first() },
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (currentSpec.variantName != null) {
+                    val allOption = "Todas / Sin especificar"
+                    val displayVariant = selectedVariant.ifBlank { allOption }
+                    DropdownSelectorField(
+                        label = "${currentSpec.variantName} (opcional)",
+                        selectedText = displayVariant,
+                        options = listOf(allOption) + currentSpec.variants,
+                        onSelect = { chosen ->
+                            selectedVariant = if (chosen == allOption) "" else chosen
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onResetFilter,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, KarsysBorderDefault)
+                ) {
+                    Text("Ver todos", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = {
+                        onApplyQuickFilter(selectedBrand, selectedModel, selectedYear, selectedVariant)
+                    },
+                    modifier = Modifier.weight(1.4f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text("Aplicar filtro", fontWeight = FontWeight.Bold)
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = savedSearchQuery,
+                onValueChange = { savedSearchQuery = it },
+                placeholder = {
+                    Text(
+                        "Buscar en Mis Vehículos por marca, alias o placa...",
+                        fontSize = 12.sp
+                    )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = karsysTextFieldColors()
+            )
+
+            val q = savedSearchQuery.trim().lowercase()
+            val matching = uiState.savedVehicles.filter { v ->
+                q.isEmpty() ||
+                    v.brand.lowercase().contains(q) ||
+                    v.model.lowercase().contains(q) ||
+                    v.year.toString().contains(q) ||
+                    v.alias.lowercase().contains(q) ||
+                    v.plate.lowercase().contains(q)
+            }
+
+            if (matching.isEmpty()) {
+                DashedEmptyStateCard(
+                    message = "No hay vehículos que coincidan con \"$savedSearchQuery\"."
+                )
+            } else {
+                matching.forEach { v ->
+                    val isActive = uiState.activeVehicleFilter?.source == VehicleFilterSource.SAVED &&
+                        uiState.activeVehicleFilter.id == v.publicId
+                    val varLabel = when {
+                        v.variantName == null -> "Sin variante adicional"
+                        v.variantValue.isNotBlank() -> "${v.variantName}: ${v.variantValue}"
+                        else -> "${v.variantName}: sin especificar"
+                    }
+
+                    Surface(
+                        onClick = { onPickSavedVehicle(v.publicId) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isActive) KarsysSurfacePrimarySoft else KarsysWhite,
+                        border = BorderStroke(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) KarsysTurquoise else KarsysBorderDefault
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${v.brand} ${v.model} ${v.year}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KarsysBlack
+                                )
+                                if (isActive) {
+                                    Text(
+                                        text = "Activo",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KarsysTurquoise
+                                    )
+                                }
+                            }
+                            Text(
+                                text = buildString {
+                                    append(v.alias.ifBlank { "Sin alias" })
+                                    if (v.plate.isNotBlank()) append(" · Placa ${v.plate}")
+                                },
+                                fontSize = 11.5.sp,
+                                color = KarsysTextSecondary
+                            )
+                            Text(
+                                text = varLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KarsysTurquoise
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onResetFilter,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text(
+                    text = "Quitar filtro (Ver todo el catálogo)",
+                    color = KarsysBlack,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Modal 2: Guardar nuevo vehículo en Mis Vehículos con validación de variable determinante (RN-01).
+ */
+@Composable
+fun AddVehicleModalSheet(
+    variantError: String?,
+    onClearVariantError: () -> Unit,
+    onDismiss: () -> Unit,
+    onSaveVehicle: (
+        brand: String,
+        model: String,
+        year: Int,
+        variantValue: String,
+        alias: String,
+        plate: String
+    ) -> Unit
+) {
+    val brands = remember { KarsysSyntheticCatalog.availableBrands() }
+    var selectedBrand by remember { mutableStateOf(brands.first()) }
+    val modelsForBrand = remember(selectedBrand) {
+        KarsysSyntheticCatalog.modelsForBrand(selectedBrand)
+    }
+    var selectedModel by remember(selectedBrand) {
+        mutableStateOf(modelsForBrand.first().model)
+    }
+    val spec = remember(selectedBrand, selectedModel) {
+        KarsysSyntheticCatalog.findVehicleSpec(selectedBrand, selectedModel)
+            ?: modelsForBrand.first()
+    }
+    var selectedYear by remember(spec) { mutableIntStateOf(spec.years.first()) }
+    var selectedVariant by remember(spec) { mutableStateOf("") }
+    var alias by remember { mutableStateOf("") }
+    var plate by remember { mutableStateOf("") }
+
+    KarsysSheetContainer(
+        title = "Guardar en Mis Vehículos",
+        onDismiss = onDismiss
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            DropdownSelectorField(
+                label = "Marca *",
+                selectedText = selectedBrand,
+                options = brands,
+                onSelect = {
+                    selectedBrand = it
+                    onClearVariantError()
+                },
+                modifier = Modifier.weight(1f)
+            )
+            DropdownSelectorField(
+                label = "Modelo *",
+                selectedText = selectedModel,
+                options = modelsForBrand.map { it.model },
+                onSelect = {
+                    selectedModel = it
+                    onClearVariantError()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        DropdownSelectorField(
+            label = "Año *",
+            selectedText = selectedYear.toString(),
+            options = spec.years.map { it.toString() },
+            onSelect = { selectedYear = it.toIntOrNull() ?: spec.years.first() },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (spec.variantName != null) {
+            val placeholder = "Selecciona ${spec.variantName}..."
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DropdownSelectorField(
+                    label = "${spec.variantName} *",
+                    selectedText = selectedVariant.ifBlank { placeholder },
+                    options = spec.variants,
+                    onSelect = {
+                        selectedVariant = it
+                        onClearVariantError()
+                    },
+                    isError = variantError != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (variantError != null) {
+                    Text(
+                        text = variantError,
+                        color = KarsysBurgundy,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        } else {
+            OrderInfoNoteBox(
+                text = "Este modelo no requiere variante adicional.",
+                containerColor = KarsysSurfacePrimarySoft,
+                borderColor = KarsysBorderPrimary,
+                textColor = KarsysBlack
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                FieldLabel("Alias (opcional)")
+                OutlinedTextField(
+                    value = alias,
+                    onValueChange = { alias = it },
+                    placeholder = { Text("Ej. Carro casa", fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = karsysTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                FieldLabel("Placa (opcional)")
+                OutlinedTextField(
+                    value = plate,
+                    onValueChange = { plate = it.uppercase() },
+                    placeholder = { Text("AB123CD", fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = karsysTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Cancelar", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = {
+                    onSaveVehicle(
+                        selectedBrand,
+                        selectedModel,
+                        selectedYear,
+                        selectedVariant,
+                        alias,
+                        plate
+                    )
+                },
+                modifier = Modifier.weight(2f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text("Guardar vehículo", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Modal 3: Resumen del carrito y confirmación de pedido bimonetario.
+ */
+@Composable
+fun QuickOrderModalSheet(
+    uiState: KarsysClientUiState,
+    onDismiss: () -> Unit,
+    onUpdateItemQty: (index: Int, delta: Int) -> Unit,
+    onSelectDeliveryMode: (DeliveryMode) -> Unit,
+    onSubmitOrder: () -> Unit
+) {
+    KarsysSheetContainer(
+        title = "Resumen de tu carrito",
+        onDismiss = onDismiss
+    ) {
+        OrderInfoNoteBox(
+            text = "Referencia: ${uiState.cartContextLabel}",
+            containerColor = KarsysSurfaceSubtle,
+            borderColor = KarsysBorderHairline,
+            textColor = KarsysTextSecondary
+        )
+
+        Column {
+            uiState.cartItems.forEachIndexed { index, item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KarsysBlack
+                        )
+                        val varSuffix = if (item.variantLabel.isNotBlank()) " · ${item.variantLabel}" else ""
+                        Text(
+                            text = "${item.compatibilityLabel}$varSuffix · ${BimonetaryCalculator.formatUsd(item.unitPriceUsd)}",
+                            fontSize = 11.5.sp,
+                            color = KarsysTextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    InlineCartQuantityStepper(
+                        quantity = item.quantity,
+                        onDecrement = { onUpdateItemQty(index, -1) },
+                        onIncrement = { onUpdateItemQty(index, 1) }
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Total estimado",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = KarsysBlack
+            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = uiState.formattedTotalCartUsd,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "${uiState.formattedTotalCartVes} VES · BCV ${BimonetaryCalculator.formatBcvRate(uiState.currentBcvRate)}",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysTextSecondary
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FieldLabel("Modalidad de entrega")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DeliveryMode.entries.forEach { mode ->
+                    val isSelected = uiState.selectedDeliveryMode == mode
+                    Surface(
+                        onClick = { onSelectDeliveryMode(mode) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) KarsysSurfacePrimarySoft else KarsysWhite,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) KarsysTurquoise else KarsysBorderDefault
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { onSelectDeliveryMode(mode) },
+                                colors = RadioButtonDefaults.colors(selectedColor = KarsysTurquoise)
+                            )
+                            Text(
+                                text = mode.displayName,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isSelected) KarsysTurquoise else KarsysBlack
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.isGuest) {
+            OrderInfoNoteBox(
+                title = "Inicia sesión para comprar:",
+                text = "Conservaremos tus productos mientras accedes o creas tu cuenta en un paso.",
+                containerColor = KarsysSurfacePrimarySoft,
+                borderColor = KarsysBorderPrimary,
+                textColor = KarsysBlack,
+                titleColor = KarsysTurquoise
+            )
+        } else if (uiState.isOffline) {
+            OrderInfoNoteBox(
+                text = "Sin conexión: tu pedido se guardará con UUIDv7 como Pendiente de envío y se sincronizará automáticamente al recuperar señal.",
+                containerColor = KarsysSurfaceSubtle,
+                borderColor = KarsysBorderHairline,
+                textColor = KarsysTextSecondary
+            )
+        }
+
+        val submitText = when {
+            uiState.isGuest -> "Iniciar sesión para comprar"
+            uiState.isOffline -> "Guardar pedido pendiente"
+            else -> "Confirmar compra"
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Seguir viendo", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = onSubmitOrder,
+                modifier = Modifier.weight(1.8f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text(submitText, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Modal 4: Autenticación de Clientes (Login, Registro y Perfiles Rápidos de Demostración).
+ */
+@Composable
+fun AuthModalSheet(
+    modalState: KarsysActiveModal.Auth,
+    isOffline: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onDismiss: () -> Unit,
+    onLogin: (emailOrPhone: String, password: String) -> Unit,
+    onRegister: (
+        accountType: AccountType,
+        name: String,
+        documentId: String,
+        emailOrPhone: String,
+        password: String
+    ) -> Unit,
+    onDemoSignIn: (String) -> Unit
+) {
+    var activeTab by remember(modalState) { mutableStateOf(modalState.initialTab) }
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPass by remember { mutableStateOf("") }
+
+    var regType by remember { mutableStateOf(AccountType.PARTICULAR) }
+    var regName by remember { mutableStateOf("") }
+    var regDoc by remember { mutableStateOf("") }
+    var regEmail by remember { mutableStateOf("") }
+    var regPass by remember { mutableStateOf("") }
+
+    val isCheckout = modalState.pendingAction == PendingAuthAction.CHECKOUT
+
+    KarsysSheetContainer(
+        title = "Accede a Karsys",
+        onDismiss = onDismiss
+    ) {
+        when (modalState.pendingAction) {
+            PendingAuthAction.CHECKOUT -> {
+                OrderInfoNoteBox(
+                    title = "Último paso:",
+                    text = "Accede o crea tu cuenta para apartar las piezas y congelar la tasa BCV.",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
+            PendingAuthAction.SAVE_FILTER_VEHICLE,
+            PendingAuthAction.ADD_NEW_VEHICLE -> {
+                OrderInfoNoteBox(
+                    title = "Mis Vehículos:",
+                    text = "Inicia sesión para dejar tus carros guardados en tu perfil.",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
+            null -> Unit
+        }
+
+        SegmentedSelector(
+            leftLabel = "Iniciar sesión",
+            rightLabel = "Crear cuenta",
+            isLeftSelected = activeTab == AuthSheetTab.LOGIN,
+            onSelectLeft = {
+                activeTab = AuthSheetTab.LOGIN
+                onClearError()
+            },
+            onSelectRight = {
+                activeTab = AuthSheetTab.REGISTER
+                onClearError()
+            }
+        )
+
+        if (isOffline) {
+            OrderInfoNoteBox(
+                text = "Sin conexión activa. Activa En línea en la barra superior para autenticarte o registrarte.",
+                containerColor = KarsysSurfaceSecondarySoft,
+                borderColor = KarsysBorderSecondary,
+                textColor = KarsysBurgundy
+            )
+        }
+
+        if (activeTab == AuthSheetTab.LOGIN) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Column {
+                    FieldLabel("Correo electrónico o teléfono *")
+                    OutlinedTextField(
+                        value = loginEmail,
+                        onValueChange = {
+                            loginEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Column {
+                    FieldLabel("Contraseña *")
+                    OutlinedTextField(
+                        value = loginPass,
+                        onValueChange = {
+                            loginPass = it
+                            onClearError()
+                        },
+                        placeholder = { Text("••••••••", fontSize = 12.5.sp) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage,
+                            color = KarsysBurgundy,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { onLogin(loginEmail, loginPass) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite,
+                        disabledContainerColor = KarsysSurfaceSubtle,
+                        disabledContentColor = KarsysSilverGray
+                    )
+                ) {
+                    Text(
+                        text = if (isCheckout) "Entrar y confirmar compra" else "Iniciar sesión",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
+
+                Text(
+                    text = "PERFILES RÁPIDOS PARA DEMOSTRACIÓN",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = KarsysTextMuted,
+                    letterSpacing = 0.4.sp
+                )
+
+                DemoAccountRowButton(
+                    title = "María Gómez · Particular",
+                    subtitle = "2 carros en Mis Vehículos · 1 compra previa",
+                    onClick = { onDemoSignIn("particular") }
+                )
+                DemoAccountRowButton(
+                    title = "Taller Mecánico Carlos · Flota",
+                    subtitle = "4 vehículos guardados · Recompra frecuente",
+                    onClick = { onDemoSignIn("taller") }
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                FieldLabel("Tipo de perfil")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AccountType.entries.forEach { type ->
+                        val isSelected = regType == type
+                        val label = if (type == AccountType.WORKSHOP) "Taller / Flota" else "Particular"
+                        Surface(
+                            onClick = { regType = type },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) KarsysSurfacePrimarySoft else KarsysWhite,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) KarsysTurquoise else KarsysBorderDefault
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) KarsysTurquoise else KarsysBlack,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FieldLabel("Nombre / Razón *")
+                        OutlinedTextField(
+                            value = regName,
+                            onValueChange = {
+                                regName = it
+                                onClearError()
+                            },
+                            placeholder = { Text("Ej. Juan Pérez", fontSize = 12.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = karsysTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        FieldLabel("Cédula o RIF *")
+                        OutlinedTextField(
+                            value = regDoc,
+                            onValueChange = {
+                                regDoc = it
+                                onClearError()
+                            },
+                            placeholder = { Text("V-18456789", fontSize = 12.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = karsysTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Column {
+                    FieldLabel("Correo o teléfono *")
+                    OutlinedTextField(
+                        value = regEmail,
+                        onValueChange = {
+                            regEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("juan@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Column {
+                    FieldLabel("Crear contraseña *")
+                    OutlinedTextField(
+                        value = regPass,
+                        onValueChange = {
+                            regPass = it
+                            onClearError()
+                        },
+                        placeholder = { Text("Mínimo 4 caracteres", fontSize = 12.5.sp) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage,
+                            color = KarsysBurgundy,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = { onRegister(regType, regName, regDoc, regEmail, regPass) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite,
+                        disabledContainerColor = KarsysSurfaceSubtle,
+                        disabledContentColor = KarsysSilverGray
+                    )
+                ) {
+                    Text(
+                        text = if (isCheckout) "Registrarme y confirmar compra" else "Crear cuenta",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DemoAccountRowButton(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = KarsysSurfaceApp,
+        border = BorderStroke(1.dp, KarsysBorderHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = KarsysBlack)
+                Text(text = subtitle, fontSize = 11.sp, color = KarsysTextSecondary)
+            }
+            Text(
+                text = "Entrar →",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = KarsysTurquoise
+            )
+        }
+    }
+}
+
+/**
+ * Modal 5: Resumen de perfil de cliente autenticado y cierre seguro de sesión.
+ */
+@Composable
+fun AccountProfileModalSheet(
+    uiState: KarsysClientUiState,
+    onDismiss: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val customer = uiState.customer ?: return
+    KarsysSheetContainer(
+        title = "Perfil del cliente",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(KarsysSurfacePrimarySoft)
+                .border(1.dp, KarsysBorderPrimary, RoundedCornerShape(12.dp))
+                .padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = customer.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = KarsysBlack
+            )
+            Text(
+                text = "Tipo de cuenta: Cliente ${customer.accountType.displayName}",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KarsysBlack
+            )
+            Text(
+                text = "Documento: ${customer.documentId} · ${customer.email}",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+            Text(
+                text = "Sesión resguardada con AES-256-GCM (Android Keystore + DataStore)",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KarsysTurquoise,
+                modifier = Modifier.padding(top = 3.dp)
+            )
+            Text(
+                text = "${uiState.savedVehicles.size} en Mis Vehículos · ${uiState.orders.size} pedido(s)",
+                fontSize = 11.5.sp,
+                color = KarsysTextSecondary
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Listo", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = onSignOut,
+                modifier = Modifier.weight(1.3f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysBurgundy,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text("Cerrar sesión", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Modal 6: Asistente IA Multimodal (Búsqueda por Voz e Identificación de pieza por Foto).
+ */
+@Composable
+fun AssistantModalSheet(
+    modalState: KarsysActiveModal.Assistant,
+    partsCatalog: List<PartItem>,
+    bcvRate: String,
+    onDismiss: () -> Unit,
+    onFinishCapture: () -> Unit,
+    onAddCandidate: (AssistantCandidate) -> Unit
+) {
+    val sheetTitle = when {
+        modalState.stage == AssistantStage.RESULTS -> "Sugerencias del asistente"
+        modalState.mode == AssistantInputMode.VOICE -> "Búsqueda por voz"
+        else -> "Identificar pieza por foto"
+    }
+
+    KarsysSheetContainer(
+        title = sheetTitle,
+        onDismiss = onDismiss
+    ) {
+        when (modalState.stage) {
+            AssistantStage.CAPTURING -> {
+                if (modalState.mode == AssistantInputMode.VOICE) {
+                    VoiceCaptureStage(onStopCapture = onFinishCapture)
+                } else {
+                    CameraCaptureStage(
+                        onClose = onDismiss,
+                        onCapturePhoto = onFinishCapture
+                    )
+                }
+            }
+            AssistantStage.ANALYZING -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(KarsysSurfaceApp)
+                        .border(1.dp, KarsysBorderHairline, RoundedCornerShape(18.dp))
+                        .padding(vertical = 28.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = KarsysTurquoise,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = if (modalState.mode == AssistantInputMode.VOICE) {
+                            "Consultando catálogo técnico..."
+                        } else {
+                            "Analizando geometría y referencia..."
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KarsysBlack
+                    )
+                }
+            }
+            AssistantStage.RESULTS -> {
+                val response = modalState.response
+                if (response != null) {
+                    val headerPrefix = if (response.mode == AssistantInputMode.PHOTO) {
+                        "Pieza detectada:"
+                    } else {
+                        "Consulta:"
+                    }
+                    OrderInfoNoteBox(
+                        title = "$headerPrefix \"${response.question}\"",
+                        text = "${response.interpretation} · Trace: ${response.traceId}",
+                        containerColor = KarsysSurfacePrimarySoft,
+                        borderColor = KarsysBorderPrimary,
+                        textColor = KarsysTextSecondary,
+                        titleColor = KarsysBlack
+                    )
+
+                    response.candidates.forEach { candidate ->
+                        val fullPart = partsCatalog.firstOrNull { it.id == candidate.partId }
+                            ?: PartItem(
+                                id = candidate.partId,
+                                publicId = candidate.partId,
+                                category = PartCategory.BRAKES,
+                                brand = "",
+                                model = "",
+                                yearsLabel = "",
+                                isUniversal = false,
+                                name = candidate.name,
+                                oemCode = candidate.oemCode,
+                                alternateCode = "",
+                                equivalence = "",
+                                technicalSource = candidate.technicalSource,
+                                requiresVariant = false,
+                                priceUsd = candidate.priceUsd,
+                                isAvailable = candidate.isAvailable
+                            )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = KarsysWhite,
+                            border = BorderStroke(1.dp, KarsysBorderDefault),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(KarsysSurfaceSubtle)
+                                            .border(1.dp, KarsysBorderHairline, RoundedCornerShape(14.dp))
+                                            .padding(6.dp)
+                                    ) {
+                                        PartTechnicalArtwork(
+                                            part = fullPart,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (candidate.requiresPreventiveWarning) {
+                                                KarsysSurfaceSecondarySoft
+                                            } else {
+                                                KarsysSurfacePrimarySoft
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (candidate.requiresPreventiveWarning) {
+                                                    KarsysBorderSecondary
+                                                } else {
+                                                    KarsysBorderPrimary
+                                                }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = "${candidate.confidencePercent}% match",
+                                                color = if (candidate.requiresPreventiveWarning) {
+                                                    KarsysBurgundy
+                                                } else {
+                                                    KarsysTurquoise
+                                                },
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = candidate.name,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KarsysBlack
+                                        )
+                                        Text(
+                                            text = "${candidate.compatibilityLabel} · OEM ${candidate.oemCode}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = KarsysTextSecondary
+                                        )
+                                    }
+                                }
+
+                                if (candidate.requiresPreventiveWarning) {
+                                    Text(
+                                        text = "Advertencia preventiva: confianza intermedia (0.50–0.70). Verifica modelo antes de comprar.",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KarsysBurgundy
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    VerifiedShieldIcon(tint = KarsysTurquoise, size = 13.dp)
+                                    Text(
+                                        text = "Fuente: ${candidate.technicalSource}",
+                                        fontSize = 11.sp,
+                                        color = KarsysTextSecondary
+                                    )
+                                }
+
+                                HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = BimonetaryCalculator.formatUsd(candidate.priceUsd),
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = KarsysBlack
+                                        )
+                                        Text(
+                                            text = "${BimonetaryCalculator.formatVes(candidate.priceUsd, bcvRate, 1)} VES",
+                                            fontSize = 11.sp,
+                                            color = KarsysTextSecondary
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onAddCandidate(candidate) },
+                                        enabled = candidate.isAvailable,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = KarsysTurquoise,
+                                            contentColor = KarsysWhite
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (candidate.isAvailable) "+ Agregar" else "Agotado",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceCaptureStage(onStopCapture: () -> Unit) {
+    val words = remember { KarsysSyntheticCatalog.VOICE_SAMPLE_TRANSCRIPT.split(" ") }
+    var visibleWords by remember { mutableIntStateOf(0) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            while (elapsedSeconds < 10) {
+                delay(1000L)
+                elapsedSeconds += 1
+            }
+        }
+        for (i in 1..words.size) {
+            delay(250L)
+            visibleWords = i
+        }
+        delay(600L)
+        onStopCapture()
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "voicePulse")
+    val ringScale by pulseTransition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1.38f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ringScale"
+    )
+    val eqScale by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 550),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eqScale"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(KarsysSurfaceApp)
+                .border(1.dp, KarsysBorderHairline, RoundedCornerShape(18.dp))
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(68.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .scale(ringScale)
+                        .clip(CircleShape)
+                        .background(KarsysTurquoise.copy(alpha = 0.24f))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(KarsysTurquoise),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MicrophoneVectorIcon(tint = KarsysWhite, size = 24.dp)
+                }
+            }
+
+            Row(
+                modifier = Modifier.height(26.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val baseHeights = listOf(10.dp, 22.dp, 16.dp, 26.dp, 14.dp, 24.dp, 12.dp)
+                baseHeights.forEachIndexed { idx, h ->
+                    val factor = if (idx % 2 == 0) eqScale else (1.35f - eqScale).coerceIn(0.35f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(h * factor)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(KarsysTurquoise)
+                    )
+                }
+            }
+
+            Text(
+                text = "00:%02d".format(elapsedSeconds),
+                color = KarsysBurgundy,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(KarsysWhite)
+                    .border(1.dp, KarsysBorderDefault, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                val transcript = if (visibleWords == 0) {
+                    "Escuchando..."
+                } else {
+                    words.take(visibleWords).joinToString(" ")
+                }
+                Text(
+                    text = transcript,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysBlack
+                )
+            }
+        }
+
+        Button(
+            onClick = onStopCapture,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KarsysTurquoise,
+                contentColor = KarsysWhite
+            )
+        ) {
+            Text("Detener y buscar repuesto", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun CameraCaptureStage(
+    onClose: () -> Unit,
+    onCapturePhoto: () -> Unit
+) {
+    var flashOn by remember { mutableStateOf(false) }
+    var isFlashing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(232.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(KarsysBlack)
+        ) {
+            // Retícula técnica y silueta guía
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp)
+            ) {
+                val cornerLen = 22.dp.toPx()
+                val strokeW = 3.dp.toPx()
+
+                // Esquinas turquesa
+                drawLine(KarsysTurquoise, Offset(0f, 0f), Offset(cornerLen, 0f), strokeW, StrokeCap.Round)
+                drawLine(KarsysTurquoise, Offset(0f, 0f), Offset(0f, cornerLen), strokeW, StrokeCap.Round)
+
+                drawLine(KarsysTurquoise, Offset(size.width, 0f), Offset(size.width - cornerLen, 0f), strokeW, StrokeCap.Round)
+                drawLine(KarsysTurquoise, Offset(size.width, 0f), Offset(size.width, cornerLen), strokeW, StrokeCap.Round)
+
+                drawLine(KarsysTurquoise, Offset(0f, size.height), Offset(cornerLen, size.height), strokeW, StrokeCap.Round)
+                drawLine(KarsysTurquoise, Offset(0f, size.height), Offset(0f, size.height - cornerLen), strokeW, StrokeCap.Round)
+
+                drawLine(KarsysTurquoise, Offset(size.width, size.height), Offset(size.width - cornerLen, size.height), strokeW, StrokeCap.Round)
+                drawLine(KarsysTurquoise, Offset(size.width, size.height), Offset(size.width, size.height - cornerLen), strokeW, StrokeCap.Round)
+
+                // Guía central de repuesto
+                val guideW = size.width * 0.52f
+                val guideH = size.height * 0.36f
+                drawRoundRect(
+                    color = KarsysTurquoise,
+                    topLeft = Offset((size.width - guideW) / 2f, (size.height - guideH) / 2f),
+                    size = Size(guideW, guideH),
+                    cornerRadius = CornerRadius(24f, 24f),
+                    style = Stroke(width = 2.4.dp.toPx())
+                )
+            }
+
+            // Controles superiores de HUD
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    onClick = { flashOn = !flashOn },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (flashOn) KarsysTurquoise else KarsysBlack.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, KarsysWhite.copy(alpha = 0.38f))
+                ) {
+                    Text(
+                        text = if (flashOn) "Flash: On" else "Flash: Off",
+                        color = KarsysWhite,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = onClose,
+                    shape = RoundedCornerShape(999.dp),
+                    color = KarsysBlack.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, KarsysWhite.copy(alpha = 0.38f))
+                ) {
+                    Text(
+                        text = "Cerrar",
+                        color = KarsysWhite,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Centra el repuesto o su código grabado (sin EXIF sensible)",
+                color = KarsysSilverGray,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+            )
+
+            if (isFlashing) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(KarsysWhite.copy(alpha = 0.92f))
+                )
+            }
+        }
+
+        // Disparador de cámara
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .clip(CircleShape)
+                .background(KarsysWhite)
+                .border(4.dp, KarsysTurquoise, CircleShape)
+                .clickable {
+                    scope.launch {
+                        isFlashing = true
+                        delay(160L)
+                        isFlashing = false
+                        onCapturePhoto()
+                    }
+                }
+                .padding(8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(KarsysTurquoise)
+            )
+        }
+    }
+}
+
+/**
+ * Modal 7: Confirmación de cancelación de pedido.
+ */
+@Composable
+fun CancelOrderModalSheet(
+    sequenceNumber: Int,
+    onDismiss: () -> Unit,
+    onConfirmCancel: (sequenceNumber: Int, reason: String) -> Unit
+) {
+    var cancelReason by remember { mutableStateOf("") }
+
+    KarsysSheetContainer(
+        title = "Cancelar pedido",
+        onDismiss = onDismiss
+    ) {
+        Text(
+            text = "Puedes cancelar este pedido mientras no tenga un pago verificado. Las unidades reservadas se liberarán.",
+            fontSize = 12.5.sp,
+            color = KarsysTextSecondary,
+            lineHeight = 18.sp
+        )
+
+        Column {
+            FieldLabel("Motivo (opcional)")
+            OutlinedTextField(
+                value = cancelReason,
+                onValueChange = { cancelReason = it },
+                placeholder = { Text("Ej. Cambio de repuesto / ya no lo necesito", fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = karsysTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Volver", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = { onConfirmCancel(sequenceNumber, cancelReason) },
+                modifier = Modifier.weight(1.8f),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysBurgundy,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text("Sí, cancelar pedido", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Controles auxiliares reutilizables dentro de los Bottom Sheets
+// =============================================================================
+
+@Composable
+private fun SegmentedSelector(
+    leftLabel: String,
+    rightLabel: String,
+    isLeftSelected: Boolean,
+    onSelectLeft: () -> Unit,
+    onSelectRight: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(KarsysSurfaceSubtle)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        SegmentedTabItem(
+            label = leftLabel,
+            isSelected = isLeftSelected,
+            onClick = onSelectLeft,
+            modifier = Modifier.weight(1f)
+        )
+        SegmentedTabItem(
+            label = rightLabel,
+            isSelected = !isLeftSelected,
+            onClick = onSelectRight,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SegmentedTabItem(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (isSelected) KarsysWhite else KarsysSurfaceSubtle,
+        shadowElevation = if (isSelected) 1.dp else 0.dp,
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) KarsysTurquoise else KarsysTextSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun DropdownSelectorField(
+    label: String,
+    selectedText: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier) {
+        FieldLabel(label)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                onClick = { expanded = true },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isError) KarsysSurfaceSecondarySoft else KarsysSurfaceApp,
+                border = BorderStroke(
+                    width = if (isError) 1.5.dp else 1.dp,
+                    color = if (isError) KarsysBurgundy else KarsysBorderDefault
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selectedText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysBlack,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        tint = KarsysTextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = KarsysWhite
+            ) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = KarsysBlack
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = KarsysBlack,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun karsysTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = KarsysWhite,
+    unfocusedContainerColor = KarsysSurfaceApp,
+    focusedBorderColor = KarsysTurquoise,
+    unfocusedBorderColor = KarsysBorderDefault,
+    focusedTextColor = KarsysBlack,
+    unfocusedTextColor = KarsysBlack,
+    cursorColor = KarsysTurquoise
+)

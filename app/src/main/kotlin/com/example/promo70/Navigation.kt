@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import com.example.promo70.ui.home.PromoHomeScreen
+import com.example.promo70.ui.karsys.KarsysClientScreen
 
 @Composable
 fun MainNavigation() {
@@ -15,7 +15,7 @@ fun MainNavigation() {
         onBack = { backStack.removeLastOrNull() },
         entryProvider = entryProvider {
             entry<Main> {
-                PromoHomeScreen()
+                KarsysClientScreen()
             }
         }
     )

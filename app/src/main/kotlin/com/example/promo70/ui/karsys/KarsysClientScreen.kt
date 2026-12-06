@@ -1,0 +1,529 @@
+package com.example.promo70.ui.karsys
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.promo70.data.local.datastore.authSessionDataStore
+import com.example.promo70.data.local.datastore.userPreferencesDataStore
+import com.example.promo70.data.repository.DataStoreSessionRepository
+import com.example.promo70.data.repository.DefaultKarsysClientRepository
+import com.example.promo70.data.repository.KarsysSyntheticCatalog
+import com.example.promo70.model.AccountType
+import com.example.promo70.model.AssistantCandidate
+import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.DeliveryMode
+import com.example.promo70.model.NetworkSimulationMode
+import com.example.promo70.model.PartCategory
+import com.example.promo70.ui.karsys.components.AccountProfileModalSheet
+import com.example.promo70.ui.karsys.components.ActiveVehicleFilterCard
+import com.example.promo70.ui.karsys.components.AddVehicleModalSheet
+import com.example.promo70.ui.karsys.components.AssistantModalSheet
+import com.example.promo70.ui.karsys.components.AuthModalSheet
+import com.example.promo70.ui.karsys.components.CancelOrderModalSheet
+import com.example.promo70.ui.karsys.components.CategoryFilterRow
+import com.example.promo70.ui.karsys.components.DashedEmptyStateCard
+import com.example.promo70.ui.karsys.components.FloatingQuickCartBar
+import com.example.promo70.ui.karsys.components.KarsysBottomNavigationBar
+import com.example.promo70.ui.karsys.components.KarsysBrandHeader
+import com.example.promo70.ui.karsys.components.KarsysSimulationTopBar
+import com.example.promo70.ui.karsys.components.KarsysStatusAndBcvStrip
+import com.example.promo70.ui.karsys.components.OrdersTabContent
+import com.example.promo70.ui.karsys.components.PartCatalogCard
+import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
+import com.example.promo70.ui.karsys.components.RepeatTabContent
+import com.example.promo70.ui.karsys.components.SectionCountPill
+import com.example.promo70.ui.karsys.components.SyncOrdersDialogOverlay
+import com.example.promo70.ui.karsys.components.UnifiedSearchAndAssistantHub
+import com.example.promo70.ui.karsys.components.VehiclePickerModalSheet
+import com.example.promo70.ui.karsys.components.VehiclesTabContent
+import com.example.promo70.ui.theme.KarsysBlack
+import com.example.promo70.ui.theme.KarsysSurfaceApp
+import com.example.promo70.ui.theme.KarsysWhite
+import com.example.promo70.ui.theme.Promo70Theme
+import kotlinx.coroutines.delay
+
+/**
+ * Pantalla raíz Stateful de la aplicación móvil de clientes de Karsys Motriz.
+ * Conecta el [KarsysClientViewModel] con los almacenes locales de Jetpack DataStore
+ * (`authSessionDataStore` cifrado con Android Keystore y `userPreferencesDataStore`).
+ */
+@Composable
+fun KarsysClientScreen(
+    modifier: Modifier = Modifier
+) {
+    val appContext = LocalContext.current.applicationContext
+    val viewModel: KarsysClientViewModel = viewModel {
+        val sessionRepo = DataStoreSessionRepository(appContext.authSessionDataStore)
+        val clientRepo = DefaultKarsysClientRepository(
+            sessionRepository = sessionRepo,
+            preferencesDataStore = appContext.userPreferencesDataStore
+        )
+        KarsysClientViewModel(repository = clientRepo)
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiState.toastMessage) {
+        if (uiState.toastMessage != null) {
+            delay(2800L)
+            viewModel.dismissToast()
+        }
+    }
+
+    KarsysClientScreenContent(
+        uiState = uiState,
+        onSimulateNetwork = viewModel::simulateNetwork,
+        onAccountHeaderClick = viewModel::onHeaderAccountClick,
+        onSelectTab = viewModel::selectTab,
+        onOpenVehiclePicker = viewModel::openVehiclePickerModal,
+        onApplyQuickFilter = viewModel::applyQuickVehicleFilter,
+        onSelectSavedVehicleFilter = viewModel::selectSavedVehicleFilter,
+        onClearVehicleFilter = viewModel::clearVehicleFilter,
+        onSaveQuickFilterVehicle = viewModel::saveActiveQuickFilterToVehicles,
+        onSearchQueryChange = viewModel::updateSearchQuery,
+        onClearSearch = viewModel::clearSearchQuery,
+        onSelectCategory = viewModel::selectCategory,
+        onConfirmPartVariant = viewModel::confirmInlinePartVariant,
+        onAddPartToCart = viewModel::addPartToCart,
+        onUpdateCartItemQty = viewModel::updateCartItemQuantity,
+        onOpenQuickOrderModal = viewModel::openQuickOrderModal,
+        onSelectDeliveryMode = viewModel::selectDeliveryMode,
+        onSubmitQuickOrder = viewModel::submitQuickOrder,
+        onOpenAddVehicle = viewModel::openAddVehicleModal,
+        onSaveNewVehicle = viewModel::saveNewVehicle,
+        onClearAddVehicleVariantError = viewModel::clearAddVehicleVariantError,
+        onDeleteSavedVehicle = viewModel::deleteSavedVehicle,
+        onRepeatPurchase = viewModel::repeatPreviousPurchase,
+        onOpenCancelOrder = viewModel::openCancelOrderModal,
+        onConfirmCancelOrder = viewModel::confirmOrderCancellation,
+        onOpenAuth = { viewModel.openAuthModal() },
+        onClearAuthError = viewModel::clearAuthError,
+        onLogin = viewModel::submitLogin,
+        onRegister = viewModel::submitRegistration,
+        onDemoSignIn = viewModel::signInWithDemoProfile,
+        onSignOut = viewModel::signOut,
+        onOpenAssistant = viewModel::openAssistantModal,
+        onFinishAssistantCapture = viewModel::finishAssistantCaptureAndAnalyze,
+        onAddAssistantCandidate = viewModel::addAssistantCandidateToCart,
+        onCloseModal = viewModel::closeModal,
+        modifier = modifier
+    )
+}
+
+/**
+ * Pantalla Stateless desacoplada para garantizar testeabilidad de UI y Previews en Android Studio.
+ */
+@Composable
+fun KarsysClientScreenContent(
+    uiState: KarsysClientUiState,
+    onSimulateNetwork: (NetworkSimulationMode) -> Unit,
+    onAccountHeaderClick: () -> Unit,
+    onSelectTab: (KarsysBottomTab) -> Unit,
+    onOpenVehiclePicker: () -> Unit,
+    onApplyQuickFilter: (brand: String, model: String, year: Int, variantValue: String) -> Unit,
+    onSelectSavedVehicleFilter: (String) -> Unit,
+    onClearVehicleFilter: () -> Unit,
+    onSaveQuickFilterVehicle: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onSelectCategory: (PartCategory) -> Unit,
+    onConfirmPartVariant: (partId: String, variantValue: String) -> Unit,
+    onAddPartToCart: (String) -> Unit,
+    onUpdateCartItemQty: (index: Int, delta: Int) -> Unit,
+    onOpenQuickOrderModal: () -> Unit,
+    onSelectDeliveryMode: (DeliveryMode) -> Unit,
+    onSubmitQuickOrder: () -> Unit,
+    onOpenAddVehicle: () -> Unit,
+    onSaveNewVehicle: (
+        brand: String,
+        model: String,
+        year: Int,
+        variantValue: String,
+        alias: String,
+        plate: String
+    ) -> Unit,
+    onClearAddVehicleVariantError: () -> Unit,
+    onDeleteSavedVehicle: (String) -> Unit,
+    onRepeatPurchase: (String) -> Unit,
+    onOpenCancelOrder: (Int) -> Unit,
+    onConfirmCancelOrder: (sequenceNumber: Int, reason: String) -> Unit,
+    onOpenAuth: () -> Unit,
+    onClearAuthError: () -> Unit,
+    onLogin: (emailOrPhone: String, password: String) -> Unit,
+    onRegister: (
+        accountType: AccountType,
+        name: String,
+        documentId: String,
+        emailOrPhone: String,
+        password: String
+    ) -> Unit,
+    onDemoSignIn: (String) -> Unit,
+    onSignOut: () -> Unit,
+    onOpenAssistant: (AssistantInputMode) -> Unit,
+    onFinishAssistantCapture: () -> Unit,
+    onAddAssistantCandidate: (AssistantCandidate) -> Unit,
+    onCloseModal: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = KarsysSurfaceApp,
+        topBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                KarsysSimulationTopBar(
+                    networkMode = uiState.networkMode,
+                    onSelectMode = onSimulateNetwork
+                )
+                KarsysBrandHeader(
+                    customer = uiState.customer,
+                    onAccountClick = onAccountHeaderClick
+                )
+                KarsysStatusAndBcvStrip(
+                    isOffline = uiState.isOffline,
+                    bcvRate = uiState.currentBcvRate
+                )
+            }
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = uiState.totalCartQuantity > 0,
+                    enter = slideInVertically { it / 2 } + fadeIn(),
+                    exit = slideOutVertically { it / 2 } + fadeOut()
+                ) {
+                    FloatingQuickCartBar(
+                        totalQuantity = uiState.totalCartQuantity,
+                        formattedTotalUsd = uiState.formattedTotalCartUsd,
+                        formattedTotalVes = uiState.formattedTotalCartVes,
+                        onOpenCart = onOpenQuickOrderModal
+                    )
+                }
+
+                KarsysBottomNavigationBar(
+                    activeTab = uiState.activeTab,
+                    ordersAttentionCount = uiState.ordersAttentionCount,
+                    onSelectTab = onSelectTab
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when (uiState.activeTab) {
+                KarsysBottomTab.CATALOG -> {
+                    CatalogTabList(
+                        uiState = uiState,
+                        onOpenVehiclePicker = onOpenVehiclePicker,
+                        onClearVehicleFilter = onClearVehicleFilter,
+                        onSaveQuickFilterVehicle = onSaveQuickFilterVehicle,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onClearSearch = onClearSearch,
+                        onOpenAssistant = onOpenAssistant,
+                        onSelectCategory = onSelectCategory,
+                        onConfirmPartVariant = onConfirmPartVariant,
+                        onAddPartToCart = onAddPartToCart,
+                        onUpdateCartItemQty = onUpdateCartItemQty
+                    )
+                }
+                KarsysBottomTab.VEHICLES -> {
+                    VehiclesTabContent(
+                        uiState = uiState,
+                        onOpenAuth = onOpenAuth,
+                        onBackToCatalog = { onSelectTab(KarsysBottomTab.CATALOG) },
+                        onOpenAddVehicle = onOpenAddVehicle,
+                        onUseVehicleFilter = onSelectSavedVehicleFilter,
+                        onDeleteVehicle = onDeleteSavedVehicle
+                    )
+                }
+                KarsysBottomTab.REPEAT -> {
+                    RepeatTabContent(
+                        uiState = uiState,
+                        onOpenAuth = onOpenAuth,
+                        onRepeatPurchase = onRepeatPurchase
+                    )
+                }
+                KarsysBottomTab.ORDERS -> {
+                    OrdersTabContent(
+                        uiState = uiState,
+                        onOpenAuth = onOpenAuth,
+                        onOpenCartCheckout = onOpenQuickOrderModal,
+                        onCancelOrder = onOpenCancelOrder
+                    )
+                }
+            }
+
+            // Toast flotante superior idéntico al prototipo HTML
+            AnimatedVisibility(
+                visible = uiState.toastMessage != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = KarsysBlack.copy(alpha = 0.94f),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = uiState.toastMessage.orEmpty(),
+                        color = KarsysWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (uiState.isSyncingOrders) {
+        SyncOrdersDialogOverlay()
+    }
+
+    when (val modal = uiState.activeModal) {
+        KarsysActiveModal.None -> Unit
+        KarsysActiveModal.VehiclePicker -> {
+            VehiclePickerModalSheet(
+                uiState = uiState,
+                onDismiss = onCloseModal,
+                onApplyQuickFilter = onApplyQuickFilter,
+                onPickSavedVehicle = onSelectSavedVehicleFilter,
+                onResetFilter = onClearVehicleFilter
+            )
+        }
+        KarsysActiveModal.AddVehicle -> {
+            AddVehicleModalSheet(
+                variantError = uiState.addVehicleVariantError,
+                onClearVariantError = onClearAddVehicleVariantError,
+                onDismiss = onCloseModal,
+                onSaveVehicle = onSaveNewVehicle
+            )
+        }
+        KarsysActiveModal.QuickOrder -> {
+            QuickOrderModalSheet(
+                uiState = uiState,
+                onDismiss = onCloseModal,
+                onUpdateItemQty = onUpdateCartItemQty,
+                onSelectDeliveryMode = onSelectDeliveryMode,
+                onSubmitOrder = onSubmitQuickOrder
+            )
+        }
+        is KarsysActiveModal.Auth -> {
+            AuthModalSheet(
+                modalState = modal,
+                isOffline = uiState.isOffline,
+                errorMessage = uiState.authErrorMessage,
+                onClearError = onClearAuthError,
+                onDismiss = onCloseModal,
+                onLogin = onLogin,
+                onRegister = onRegister,
+                onDemoSignIn = onDemoSignIn
+            )
+        }
+        KarsysActiveModal.AccountProfile -> {
+            AccountProfileModalSheet(
+                uiState = uiState,
+                onDismiss = onCloseModal,
+                onSignOut = onSignOut
+            )
+        }
+        is KarsysActiveModal.Assistant -> {
+            AssistantModalSheet(
+                modalState = modal,
+                partsCatalog = uiState.partsCatalog,
+                bcvRate = uiState.currentBcvRate,
+                onDismiss = onCloseModal,
+                onFinishCapture = onFinishAssistantCapture,
+                onAddCandidate = onAddAssistantCandidate
+            )
+        }
+        is KarsysActiveModal.CancelOrder -> {
+            CancelOrderModalSheet(
+                sequenceNumber = modal.sequenceNumber,
+                onDismiss = onCloseModal,
+                onConfirmCancel = onConfirmCancelOrder
+            )
+        }
+    }
+}
+
+@Composable
+private fun CatalogTabList(
+    uiState: KarsysClientUiState,
+    onOpenVehiclePicker: () -> Unit,
+    onClearVehicleFilter: () -> Unit,
+    onSaveQuickFilterVehicle: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onOpenAssistant: (AssistantInputMode) -> Unit,
+    onSelectCategory: (PartCategory) -> Unit,
+    onConfirmPartVariant: (partId: String, variantValue: String) -> Unit,
+    onAddPartToCart: (String) -> Unit,
+    onUpdateCartItemQty: (index: Int, delta: Int) -> Unit
+) {
+    val displayedParts = uiState.filteredCatalogParts
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            ActiveVehicleFilterCard(
+                filter = uiState.activeVehicleFilter,
+                savedVehiclesCount = uiState.savedVehicles.size,
+                isAuthenticated = !uiState.isGuest,
+                onOpenPicker = onOpenVehiclePicker,
+                onClearFilter = onClearVehicleFilter,
+                onSaveQuickFilter = onSaveQuickFilterVehicle
+            )
+        }
+
+        item {
+            UnifiedSearchAndAssistantHub(
+                searchQuery = uiState.searchQuery,
+                isOffline = uiState.isOffline,
+                onSearchQueryChange = onSearchQueryChange,
+                onClearSearch = onClearSearch,
+                onOpenAssistant = onOpenAssistant
+            )
+        }
+
+        item {
+            CategoryFilterRow(
+                selectedCategory = uiState.activeCategory,
+                onSelectCategory = onSelectCategory
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = uiState.catalogSectionHeading,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                val countLabel = "${displayedParts.size} ${if (displayedParts.size == 1) "producto" else "productos"}"
+                SectionCountPill(text = countLabel)
+            }
+        }
+
+        if (displayedParts.isEmpty()) {
+            item {
+                DashedEmptyStateCard(
+                    message = "No encontramos repuestos con esos filtros.\nPrueba otra categoría o pulsa Quitar filtro."
+                )
+            }
+        } else {
+            items(displayedParts, key = { it.id }) { part ->
+                val confirmedVariant = uiState.resolvedVariantForPart(part)
+                val cartIndex = uiState.cartItems.indexOfFirst {
+                    it.partId == part.id && it.variantLabel == confirmedVariant
+                }
+                val inCartQty = if (cartIndex >= 0) uiState.cartItems[cartIndex].quantity else 0
+
+                PartCatalogCard(
+                    part = part,
+                    bcvRate = uiState.currentBcvRate,
+                    isOffline = uiState.isOffline,
+                    confirmedVariant = confirmedVariant,
+                    cartEntryIndex = cartIndex,
+                    inCartQuantity = inCartQty,
+                    onConfirmVariant = { chosen -> onConfirmPartVariant(part.id, chosen) },
+                    onAddToCart = { onAddPartToCart(part.id) },
+                    onIncrementCart = { idx -> onUpdateCartItemQty(idx, 1) },
+                    onDecrementCart = { idx -> onUpdateCartItemQty(idx, -1) }
+                )
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 396, heightDp = 828)
+@Composable
+fun KarsysClientCatalogPreview() {
+    Promo70Theme(darkTheme = false) {
+        KarsysClientScreenContent(
+            uiState = KarsysClientUiState(
+                partsCatalog = KarsysSyntheticCatalog.partsCatalog
+            ),
+            onSimulateNetwork = {},
+            onAccountHeaderClick = {},
+            onSelectTab = {},
+            onOpenVehiclePicker = {},
+            onApplyQuickFilter = { _, _, _, _ -> },
+            onSelectSavedVehicleFilter = {},
+            onClearVehicleFilter = {},
+            onSaveQuickFilterVehicle = {},
+            onSearchQueryChange = {},
+            onClearSearch = {},
+            onSelectCategory = {},
+            onConfirmPartVariant = { _, _ -> },
+            onAddPartToCart = {},
+            onUpdateCartItemQty = { _, _ -> },
+            onOpenQuickOrderModal = {},
+            onSelectDeliveryMode = {},
+            onSubmitQuickOrder = {},
+            onOpenAddVehicle = {},
+            onSaveNewVehicle = { _, _, _, _, _, _ -> },
+            onClearAddVehicleVariantError = {},
+            onDeleteSavedVehicle = {},
+            onRepeatPurchase = {},
+            onOpenCancelOrder = {},
+            onConfirmCancelOrder = { _, _ -> },
+            onOpenAuth = {},
+            onClearAuthError = {},
+            onLogin = { _, _ -> },
+            onRegister = { _, _, _, _, _ -> },
+            onDemoSignIn = {},
+            onSignOut = {},
+            onOpenAssistant = {},
+            onFinishAssistantCapture = {},
+            onAddAssistantCandidate = {},
+            onCloseModal = {}
+        )
+    }
+}
