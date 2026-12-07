@@ -715,7 +715,8 @@ class DefaultKarsysClientRepository(
 
     companion object {
         private const val SESSION_DURATION_MILLIS = 7L * 24L * 60L * 60L * 1000L
-        private val SERVER_URL_PREF_KEY = stringPreferencesKey("karsys_server_base_url")
+        private val SERVER_URL_PREF_KEY =
+            stringPreferencesKey("karsys_server_base_url_${BuildConfig.ENVIRONMENT_NAME}")
 
         internal fun deriveValidUsername(
             explicitUsername: String,

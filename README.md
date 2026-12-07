@@ -38,7 +38,15 @@ Aplicación móvil Android nativa para clientes de **Karsys Motriz** (*"Su aliad
 
 Este proyecto es colaborativo; cada desarrollador mantiene su configuración local fuera de Git usando `.env`:
 
-1. **Crear el archivo `.env` local en `promo70-mobile`:**
+1. **Seleccionar Product Flavor (`environment`):**
+   La aplicación define dos sabores en `app/build.gradle.kts` (instalables en paralelo en el mismo dispositivo):
+   - **`remote`** (predeterminado, `com.example.promo70`, app *Karsys*): consume directamente el backend desplegado en `https://promo70api.amoreno.online` (`GET /health`, `GET /ready`, `POST /graphql`). Sobrescribible con `KARSYS_REMOTE_API_BASE_URL`.
+   - **`local`** (`com.example.promo70.local`, app *Karsys Local*): consume tu backend local usando `KARSYS_API_BASE_URL` en `.env` (por defecto `http://10.0.2.2:3000`).
+
+   Variantes disponibles: `remoteDebug`, `remoteRelease`, `localDebug`, `localRelease`.
+   Pruebas unitarias: `./gradlew testRemoteDebugUnitTest testLocalDebugUnitTest`.
+
+2. **Crear el archivo `.env` local en `promo70-mobile` (opcional para flavor `local`):**
    ```bash
    cp .env.example .env
    ```

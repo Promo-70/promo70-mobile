@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.promo70.BuildConfig
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.AccountType
@@ -1999,7 +2001,7 @@ fun ServerConfigModalSheet(
             null -> "Ingresa la URL base del servidor GraphQL (sin /graphql)."
         }
         OrderInfoNoteBox(
-            title = "Estado del servidor",
+            title = "Estado del servidor (${BuildConfig.ENVIRONMENT_NAME})",
             text = statusText,
             containerColor = if (serverReachable == true) KarsysSurfacePrimarySoft else KarsysSurfaceSubtle,
             borderColor = if (serverReachable == true) KarsysBorderPrimary else KarsysBorderHairline,
@@ -2012,7 +2014,7 @@ fun ServerConfigModalSheet(
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = { urlInput = it },
-                placeholder = { Text("http://10.0.2.2:3000", fontSize = 12.5.sp) },
+                placeholder = { Text(BuildConfig.API_BASE_URL, fontSize = 12.5.sp) },
                 singleLine = true,
                 enabled = !isChecking,
                 shape = RoundedCornerShape(10.dp),
@@ -2021,10 +2023,25 @@ fun ServerConfigModalSheet(
             )
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Surface(
+                onClick = { if (!isChecking) urlInput = BuildConfig.REMOTE_API_BASE_URL },
+                shape = RoundedCornerShape(999.dp),
+                color = KarsysSurfacePrimarySoft,
+                border = BorderStroke(1.dp, KarsysBorderPrimary)
+            ) {
+                Text(
+                    text = "Remoto (promo70api)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysTurquoise,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
             Surface(
                 onClick = { if (!isChecking) urlInput = "http://10.0.2.2:3000" },
                 shape = RoundedCornerShape(999.dp),

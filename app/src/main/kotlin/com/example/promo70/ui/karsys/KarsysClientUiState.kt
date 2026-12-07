@@ -1,5 +1,6 @@
 package com.example.promo70.ui.karsys
 
+import com.example.promo70.BuildConfig
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.ActiveVehicleFilter
@@ -110,7 +111,7 @@ data class KarsysClientUiState(
     val isSyncingOrders: Boolean = false,
     val isLoadingCatalog: Boolean = false,
     val isCheckingServer: Boolean = false,
-    val serverBaseUrl: String = "http://10.0.2.2:3000",
+    val serverBaseUrl: String = BuildConfig.API_BASE_URL,
     val serverReachable: Boolean? = null,
     val lastSyncedAtLabel: String? = null,
     val activeTab: KarsysBottomTab = KarsysBottomTab.CATALOG,

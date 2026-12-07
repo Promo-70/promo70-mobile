@@ -1,5 +1,6 @@
 package com.example.promo70.data.remote
 
+import com.example.promo70.BuildConfig
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -163,13 +164,35 @@ class KarsysGraphQlClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+        /**
+         * Normaliza la URL base del servidor removiendo barras finales y sufijos de endpoints
+         * conocidos (`/health`, `/ready`, `/graphql`) para evitar rutas duplicadas.
+         */
         fun normalizeBaseUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim().trimEnd('/')
-            return when {
-                trimmed.isEmpty() -> "http://10.0.2.2:3000"
-                trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            val withScheme = when {
+                trimmed.isEmpty() -> BuildConfig.API_BASE_URL.trim().trimEnd('/')
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> trimmed
                 else -> "http://$trimmed"
             }
+            return stripKnownEndpointSuffix(withScheme)
+        }
+
+        private fun stripKnownEndpointSuffix(url: String): String {
+            val suffixes = listOf("/graphql", "/health", "/ready")
+            var current = url.trimEnd('/')
+            var changed = true
+            while (changed) {
+                changed = false
+                for (suffix in suffixes) {
+                    if (current.endsWith(suffix, ignoreCase = true)) {
+                        current = current.dropLast(suffix.length).trimEnd('/')
+                        changed = true
+                    }
+                }
+            }
+            return current
         }
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()

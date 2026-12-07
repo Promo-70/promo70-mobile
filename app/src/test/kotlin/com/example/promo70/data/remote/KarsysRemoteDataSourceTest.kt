@@ -1,5 +1,6 @@
 package com.example.promo70.data.remote
 
+import com.example.promo70.BuildConfig
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
@@ -443,5 +444,40 @@ class KarsysRemoteDataSourceTest {
         assertEquals("Av. Principal", created.deliveryAddress)
         assertEquals(1, created.lines.size)
         assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun normalizeBaseUrl_stripsHealthReadyGraphQlSuffixesAndPreservesHttps() {
+        assertEquals(
+            "https://promo70api.amoreno.online",
+            KarsysGraphQlClient.normalizeBaseUrl("https://promo70api.amoreno.online/health")
+        )
+        assertEquals(
+            "https://promo70api.amoreno.online",
+            KarsysGraphQlClient.normalizeBaseUrl("https://promo70api.amoreno.online/ready/")
+        )
+        assertEquals(
+            "https://promo70api.amoreno.online",
+            KarsysGraphQlClient.normalizeBaseUrl("https://promo70api.amoreno.online/graphql")
+        )
+        assertEquals(
+            "http://10.0.2.2:3000",
+            KarsysGraphQlClient.normalizeBaseUrl("10.0.2.2:3000/health/")
+        )
+        val expectedDefault = BuildConfig.API_BASE_URL.trimEnd('/')
+        assertEquals(
+            expectedDefault,
+            KarsysGraphQlClient.normalizeBaseUrl("   ")
+        )
+    }
+
+    @Test
+    fun buildConfig_exposesValidEnvironmentFlavorAndRemoteUrl() {
+        val envName = BuildConfig.ENVIRONMENT_NAME
+        assertEquals("https://promo70api.amoreno.online", BuildConfig.REMOTE_API_BASE_URL)
+        assertTrue(envName in setOf("remote", "local"))
+        if (envName == "remote") {
+            assertEquals("https://promo70api.amoreno.online", BuildConfig.API_BASE_URL)
+        }
     }
 }

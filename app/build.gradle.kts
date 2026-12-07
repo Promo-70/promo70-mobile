@@ -48,7 +48,8 @@ fun asBuildConfigString(value: String): String {
   return "\"$escaped\""
 }
 
-val apiBaseUrl = resolveLocalConfig("KARSYS_API_BASE_URL", "http://10.0.2.2:3000")
+val localApiBaseUrl = resolveLocalConfig("KARSYS_API_BASE_URL", "http://10.0.2.2:3000")
+val remoteApiBaseUrl = resolveLocalConfig("KARSYS_REMOTE_API_BASE_URL", "https://promo70api.amoreno.online")
 val demoAccountPassword = resolveLocalConfig("KARSYS_DEMO_PASSWORD", "KarsysDemo2026!")
 
 android {
@@ -60,8 +61,25 @@ android {
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
-    buildConfigField("String", "API_BASE_URL", asBuildConfigString(apiBaseUrl))
+    buildConfigField("String", "REMOTE_API_BASE_URL", asBuildConfigString(remoteApiBaseUrl))
     buildConfigField("String", "DEMO_ACCOUNT_PASSWORD", asBuildConfigString(demoAccountPassword))
+  }
+
+  flavorDimensions += "environment"
+  productFlavors {
+    create("remote") {
+      dimension = "environment"
+      isDefault = true
+      buildConfigField("String", "API_BASE_URL", asBuildConfigString(remoteApiBaseUrl))
+      buildConfigField("String", "ENVIRONMENT_NAME", asBuildConfigString("remote"))
+    }
+    create("local") {
+      dimension = "environment"
+      applicationIdSuffix = ".local"
+      versionNameSuffix = "-local"
+      buildConfigField("String", "API_BASE_URL", asBuildConfigString(localApiBaseUrl))
+      buildConfigField("String", "ENVIRONMENT_NAME", asBuildConfigString("local"))
+    }
   }
 
   buildTypes {
