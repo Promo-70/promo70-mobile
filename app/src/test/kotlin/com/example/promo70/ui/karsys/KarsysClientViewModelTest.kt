@@ -16,7 +16,9 @@ import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.SalesOrder
+import com.example.promo70.model.VehicleCarVariant
 import com.example.promo70.model.VehicleFilterSource
+import com.example.promo70.model.VehicleModelSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -365,5 +367,210 @@ class KarsysClientViewModelTest {
 
         // Verificar que quoteRequired = true en un ítem en catálogo no agrega al carrito
         assertFalse(quotePart.priceUsd != "0.00" && !quotePart.quoteRequired)
+    }
+
+    @Test
+    fun compatibilityEvaluation_distinguishesYearAndVariantChangesOnSameModel_andSupportsSkuAndClearAll() = runTest {
+        val corollaSpec = VehicleModelSpec(
+            brand = "Toyota",
+            model = "Corolla",
+            years = (2003..2014).reversed().toList(),
+            variantName = "Variante / Motorización",
+            variants = listOf(
+                "1.8L 1ZZ-FE · Sincrónico · XLi",
+                "1.8L 2ZR-FE · Sincrónico · XLi"
+            ),
+            brandId = "6",
+            modelId = "6",
+            carVariants = listOf(
+                VehicleCarVariant(
+                    carId = "13",
+                    label = "1.8L 1ZZ-FE · Sincrónico · XLi",
+                    yearFrom = 2003,
+                    yearTo = 2008,
+                    engineId = "11",
+                    engineCode = "1ZZ-FE",
+                    displacementL = "1.8",
+                    transmission = "Sincrónico",
+                    versionTrim = "XLi"
+                ),
+                VehicleCarVariant(
+                    carId = "15",
+                    label = "1.8L 2ZR-FE · Sincrónico · XLi",
+                    yearFrom = 2009,
+                    yearTo = 2014,
+                    engineId = "12",
+                    engineCode = "2ZR-FE",
+                    displacementL = "1.8",
+                    transmission = "Sincrónico",
+                    versionTrim = "XLi"
+                )
+            )
+        )
+        val aveoSpec = VehicleModelSpec(
+            brand = "Chevrolet",
+            model = "Aveo",
+            years = (2005..2015).reversed().toList(),
+            variantName = "Variante / Motorización",
+            variants = listOf(
+                "1.6L F16D3 · Sincrónico · LS",
+                "1.6L F16D3 · Automático · LT"
+            ),
+            brandId = "7",
+            modelId = "8",
+            carVariants = listOf(
+                VehicleCarVariant(
+                    carId = "19",
+                    label = "1.6L F16D3 · Sincrónico · LS",
+                    yearFrom = 2005,
+                    yearTo = 2015,
+                    engineId = "15",
+                    engineCode = "F16D3",
+                    displacementL = "1.6",
+                    transmission = "Sincrónico",
+                    versionTrim = "LS"
+                ),
+                VehicleCarVariant(
+                    carId = "20",
+                    label = "1.6L F16D3 · Automático · LT",
+                    yearFrom = 2005,
+                    yearTo = 2015,
+                    engineId = "15",
+                    engineCode = "F16D3",
+                    displacementL = "1.6",
+                    transmission = "Automático",
+                    versionTrim = "LT"
+                )
+            )
+        )
+
+        val corollaPads = PartItem(
+            id = "corolla-pads",
+            publicId = "corolla-pads",
+            category = PartCategory.BRAKES,
+            brand = "Toyota",
+            model = "Corolla",
+            yearsLabel = "2003–2008",
+            isUniversal = false,
+            name = "Pastillas de freno delanteras Toyota Corolla",
+            oemCode = "04465-02220",
+            alternateCode = "D923",
+            equivalence = "Wagner MKD923",
+            technicalSource = "Catálogo Toyota 2026",
+            requiresVariant = false,
+            priceUsd = "32.00",
+            isAvailable = true,
+            compatibleCarIds = listOf("13", "14"),
+            compatibleEngineIds = emptyList(),
+            compatibleApplications = listOf("Toyota Corolla (2003–2008) · 1.8L 1ZZ-FE · Sincrónico · XLi"),
+            internalSku = "SEED-006",
+            hasExplicitCompatibilityData = true
+        )
+        val corollaAirFilter = PartItem(
+            id = "corolla-air",
+            publicId = "corolla-air",
+            category = PartCategory.FILTERS,
+            brand = "Toyota",
+            model = "Corolla",
+            yearsLabel = "1.8L 1ZZ-FE",
+            isUniversal = false,
+            name = "Filtro de aire Toyota Corolla 1.8",
+            oemCode = "17801-0D011",
+            alternateCode = "SEED-003",
+            equivalence = "Toyota OEM",
+            technicalSource = "Catálogo Toyota 2026",
+            requiresVariant = false,
+            priceUsd = "14.90",
+            isAvailable = true,
+            compatibleCarIds = emptyList(),
+            compatibleEngineIds = listOf("11"),
+            compatibleApplications = listOf("Motor 1.8L 1ZZ-FE"),
+            internalSku = "SEED-003",
+            hasExplicitCompatibilityData = true
+        )
+        val aveoFrontShock = PartItem(
+            id = "aveo-shock",
+            publicId = "aveo-shock",
+            category = PartCategory.SUSPENSION,
+            brand = "Chevrolet",
+            model = "Aveo",
+            yearsLabel = "2005–2015",
+            isUniversal = false,
+            name = "Amortiguador delantero Gabriel Chevrolet Aveo",
+            oemCode = "G54119",
+            alternateCode = "SEED-012",
+            equivalence = "Gabriel",
+            technicalSource = "Catálogo Gabriel 2026",
+            requiresVariant = false,
+            priceUsd = "38.00",
+            isAvailable = false,
+            compatibleCarIds = listOf("19"),
+            compatibleEngineIds = emptyList(),
+            compatibleApplications = listOf("Chevrolet Aveo (2005–2015) · 1.6L F16D3 · Sincrónico · LS"),
+            internalSku = "SEED-012",
+            hasExplicitCompatibilityData = true
+        )
+
+        val delegate = DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository())
+        val repo = object : KarsysClientRepository by delegate {
+            override fun getPartsCatalog(): List<PartItem> = listOf(corollaPads, corollaAirFilter, aveoFrontShock)
+            override fun getVehicleCatalog(): List<VehicleModelSpec> = listOf(corollaSpec, aveoSpec)
+        }
+        val viewModel = createViewModel(repository = repo)
+
+        // 1. Toyota Corolla 2006 (1ZZ-FE) -> compatible con pastillas y filtro de aire por motor
+        viewModel.applyQuickVehicleFilter("Toyota", "Corolla", 2006, "1.8L 1ZZ-FE · Sincrónico · XLi")
+        assertEquals(
+            PartCompatibilityStatus.COMPATIBLE_DIRECT,
+            viewModel.uiState.value.evaluatePartCompatibility(corollaPads)
+        )
+        assertEquals(
+            PartCompatibilityStatus.COMPATIBLE_ENGINE,
+            viewModel.uiState.value.evaluatePartCompatibility(corollaAirFilter)
+        )
+        assertEquals(2, viewModel.uiState.value.filteredCatalogParts.size)
+
+        // 2. Búsqueda por SKU (SEED-006) + cambio a Toyota Corolla 2011 (2ZR-FE) -> muestra la pieza marcada NO COMPATIBLE
+        viewModel.updateSearchQuery("SEED-006")
+        viewModel.applyQuickVehicleFilter("Toyota", "Corolla", 2011, "1.8L 2ZR-FE · Sincrónico · XLi")
+        assertEquals(1, viewModel.uiState.value.filteredCatalogParts.size)
+        assertEquals("corolla-pads", viewModel.uiState.value.filteredCatalogParts.first().id)
+        assertEquals(
+            PartCompatibilityStatus.NOT_COMPATIBLE,
+            viewModel.uiState.value.evaluatePartCompatibility(corollaPads)
+        )
+        assertEquals(
+            PartCompatibilityStatus.NOT_COMPATIBLE,
+            viewModel.uiState.value.evaluatePartCompatibility(corollaAirFilter)
+        )
+
+        // 3. Chevrolet Aveo 2010: cambio solo de variante Sincrónico LS -> Automático LT
+        viewModel.updateSearchQuery("G54119")
+        viewModel.applyQuickVehicleFilter("Chevrolet", "Aveo", 2010, "1.6L F16D3 · Sincrónico · LS")
+        assertEquals(
+            PartCompatibilityStatus.COMPATIBLE_DIRECT,
+            viewModel.uiState.value.evaluatePartCompatibility(aveoFrontShock)
+        )
+
+        viewModel.applyQuickVehicleFilter("Chevrolet", "Aveo", 2010, "1.6L F16D3 · Automático · LT")
+        assertEquals(
+            PartCompatibilityStatus.NOT_COMPATIBLE,
+            viewModel.uiState.value.evaluatePartCompatibility(aveoFrontShock)
+        )
+
+        // 4. Detalle de producto y "Limpiar todo"
+        viewModel.openPartDetailModal("aveo-shock")
+        assertEquals(KarsysActiveModal.PartDetail("aveo-shock"), viewModel.uiState.value.activeModal)
+        viewModel.selectCategory(PartCategory.SUSPENSION)
+        assertTrue(viewModel.uiState.value.hasAnyActiveFilter)
+
+        viewModel.clearAllFilters()
+        val reset = viewModel.uiState.value
+        assertFalse(reset.hasAnyActiveFilter)
+        assertEquals("", reset.searchQuery)
+        assertNull(reset.activeVehicleFilter)
+        assertEquals(PartCategory.ALL, reset.activeCategory)
+        assertEquals(KarsysActiveModal.None, reset.activeModal)
+        assertEquals(3, reset.filteredCatalogParts.size)
     }
 }

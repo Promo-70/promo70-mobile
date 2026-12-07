@@ -50,13 +50,14 @@ import com.example.promo70.ui.theme.KarsysTurquoise
 import com.example.promo70.ui.theme.KarsysWhite
 
 /**
- * Cabecera institucional de Karsys Motriz con emblema y botón de cuenta/sesión.
+ * Cabecera institucional de Karsys Motriz con emblema y botón opcional de cuenta/sesión.
  */
 @Composable
 fun KarsysBrandHeader(
     customer: CustomerProfile?,
     onAccountClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showAccountAction: Boolean = true
 ) {
     Column(
         modifier = modifier
@@ -110,38 +111,40 @@ fun KarsysBrandHeader(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            if (showAccountAction) {
+                Spacer(modifier = Modifier.width(8.dp))
 
-            val isGuest = customer == null
-            Surface(
-                onClick = onAccountClick,
-                shape = RoundedCornerShape(999.dp),
-                color = if (isGuest) KarsysBlack else KarsysSurfacePrimarySoft,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isGuest) KarsysBlack else KarsysBorderPrimary
-                ),
-                modifier = Modifier.widthIn(max = 185.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                val isGuest = customer == null
+                Surface(
+                    onClick = onAccountClick,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isGuest) KarsysBlack else KarsysSurfacePrimarySoft,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isGuest) KarsysBlack else KarsysBorderPrimary
+                    ),
+                    modifier = Modifier.widthIn(max = 185.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = null,
-                        tint = if (isGuest) KarsysWhite else KarsysTurquoise,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = customer?.name ?: "Iniciar sesión",
-                        color = if (isGuest) KarsysWhite else KarsysTurquoise,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = if (isGuest) KarsysWhite else KarsysTurquoise,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = customer?.name ?: "Iniciar sesión",
+                            color = if (isGuest) KarsysWhite else KarsysTurquoise,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -159,7 +162,8 @@ fun KarsysStatusAndBcvStrip(
     modifier: Modifier = Modifier,
     serverReachable: Boolean? = null,
     lastSyncedAtLabel: String? = null,
-    onStatusClick: () -> Unit = {}
+    onStatusClick: () -> Unit = {},
+    isInteractive: Boolean = true
 ) {
     val isAlertState = isOffline || serverReachable == false
     val containerColor = if (isAlertState) KarsysSurfaceSecondarySoft else KarsysWhite
@@ -178,14 +182,22 @@ fun KarsysStatusAndBcvStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
+            val statusRowModifier = if (isInteractive) {
+                Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onStatusClick)
                     .padding(vertical = 2.dp)
+            } else {
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp)
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = statusRowModifier
             ) {
                 Box(
                     modifier = Modifier
@@ -214,8 +226,10 @@ fun KarsysStatusAndBcvStrip(
                         "Sin conexión · Modo local"
                     serverReachable == true ->
                         "Catálogo conectado en tiempo real"
-                    serverReachable == false ->
+                    serverReachable == false && isInteractive ->
                         "Servidor sin respuesta · Configurar"
+                    serverReachable == false ->
+                        "Servidor sin respuesta"
                     else ->
                         "Conectando con el servidor..."
                 }

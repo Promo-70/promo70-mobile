@@ -11,11 +11,17 @@ data class VehicleCarVariant(
     val label: String,
     val yearFrom: Int,
     val yearTo: Int,
+    val engineId: String = "",
     val engineCode: String = "",
     val displacementL: String = "",
     val transmission: String = "",
     val versionTrim: String = ""
-)
+) {
+    /**
+     * Indica si la variante aplica para el año vehicular especificado.
+     */
+    fun matchesYear(year: Int): Boolean = year in yearFrom..yearTo
+}
 
 /**
  * Especificación técnica de un modelo vehicular del catálogo maestro, incluyendo su
@@ -31,7 +37,15 @@ data class VehicleModelSpec(
     val brandId: String? = null,
     val modelId: String? = null,
     val carVariants: List<VehicleCarVariant> = emptyList()
-)
+) {
+    /**
+     * Devuelve las variantes vehiculares válidas para el año seleccionado.
+     */
+    fun variantsForYear(year: Int): List<VehicleCarVariant> {
+        if (carVariants.isEmpty()) return emptyList()
+        return carVariants.filter { it.matchesYear(year) }
+    }
+}
 
 /**
  * Vehículo guardado por el cliente en su perfil ("Mis Vehículos").
@@ -76,6 +90,7 @@ data class ActiveVehicleFilter(
     val brandId: String? = null,
     val modelId: String? = null,
     val carId: String? = null,
+    val engineId: String? = null,
     val categoryId: String? = null
 ) {
     val displayTitle: String

@@ -84,6 +84,7 @@ import com.example.promo70.ui.karsys.AssistantStage
 import com.example.promo70.ui.karsys.AuthSheetTab
 import com.example.promo70.ui.karsys.KarsysActiveModal
 import com.example.promo70.ui.karsys.KarsysClientUiState
+import com.example.promo70.ui.karsys.PartCompatibilityStatus
 import com.example.promo70.ui.karsys.PendingAuthAction
 import com.example.promo70.ui.theme.KarsysBlack
 import com.example.promo70.ui.theme.KarsysBorderDefault
@@ -199,7 +200,7 @@ private fun KarsysSheetContainer(
 }
 
 /**
- * Modal 1: Filtrar o elegir vehículo (Consulta libre sin cuenta o Mis Vehículos).
+ * Modal 1: Filtrar o elegir vehículo (Marca, Modelo, Año y Variante).
  */
 @Composable
 fun VehiclePickerModalSheet(
@@ -207,9 +208,10 @@ fun VehiclePickerModalSheet(
     onDismiss: () -> Unit,
     onApplyQuickFilter: (brand: String, model: String, year: Int, variantValue: String) -> Unit,
     onPickSavedVehicle: (String) -> Unit,
-    onResetFilter: () -> Unit
+    onResetFilter: () -> Unit,
+    allowSavedVehicles: Boolean = true
 ) {
-    val hasSaved = !uiState.isGuest && uiState.savedVehicles.isNotEmpty()
+    val hasSaved = allowSavedVehicles && !uiState.isGuest && uiState.savedVehicles.isNotEmpty()
     var mode by remember(hasSaved, uiState.activeVehicleFilter) {
         mutableStateOf(
             if (hasSaved && uiState.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
@@ -250,21 +252,35 @@ fun VehiclePickerModalSheet(
     var selectedYear by remember(currentSpec) {
         val filterYear = uiState.activeVehicleFilter?.year
         mutableIntStateOf(
-            if (filterYear != null && filterYear in currentSpec.years) {
+            if (filterYear != null &&
+                uiState.activeVehicleFilter.brand == currentSpec.brand &&
+                uiState.activeVehicleFilter.model == currentSpec.model &&
+                filterYear in currentSpec.years
+            ) {
                 filterYear
             } else {
                 currentSpec.years.firstOrNull() ?: 2020
             }
         )
     }
-    var selectedVariant by remember(currentSpec) {
+    val variantsForSelectedYear = remember(currentSpec, selectedYear) {
+        val byYear = currentSpec.variantsForYear(selectedYear).map { it.label }.distinct()
+        byYear.ifEmpty { currentSpec.variants }
+    }
+    var selectedVariant by remember(currentSpec, selectedYear, variantsForSelectedYear) {
         val filterVar = uiState.activeVehicleFilter?.variantValue.orEmpty()
-        mutableStateOf(if (filterVar in currentSpec.variants) filterVar else "")
+        mutableStateOf(
+            when {
+                filterVar.isNotBlank() && filterVar in variantsForSelectedYear -> filterVar
+                variantsForSelectedYear.isNotEmpty() -> variantsForSelectedYear.first()
+                else -> ""
+            }
+        )
     }
     var savedSearchQuery by remember { mutableStateOf("") }
 
     KarsysSheetContainer(
-        title = "Filtrar por vehículo",
+        title = "Seleccionar vehículo",
         onDismiss = onDismiss
     ) {
         if (hasSaved) {
@@ -279,7 +295,7 @@ fun VehiclePickerModalSheet(
 
         if (mode == "QUICK") {
             Text(
-                text = "Verifica compatibilidad al instante sin necesidad de iniciar sesión ni guardar el carro.",
+                text = "Selecciona marca, modelo, año y variante para verificar compatibilidad exacta en el catálogo.",
                 fontSize = 12.sp,
                 color = KarsysTextSecondary
             )
@@ -313,22 +329,19 @@ fun VehiclePickerModalSheet(
                     selectedText = selectedYear.toString(),
                     options = currentSpec.years.map { it.toString() },
                     onSelect = { selectedYear = it.toIntOrNull() ?: currentSpec.years.first() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.75f)
                 )
 
-                if (currentSpec.variantName != null) {
-                    val allOption = "Todas / Sin especificar"
-                    val displayVariant = selectedVariant.ifBlank { allOption }
-                    DropdownSelectorField(
-                        label = "${currentSpec.variantName} (opcional)",
-                        selectedText = displayVariant,
-                        options = listOf(allOption) + currentSpec.variants,
-                        onSelect = { chosen ->
-                            selectedVariant = if (chosen == allOption) "" else chosen
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                val variantOptions = variantsForSelectedYear.ifEmpty { listOf("Estándar") }
+                DropdownSelectorField(
+                    label = "Variante",
+                    selectedText = selectedVariant.ifBlank { variantOptions.first() },
+                    options = variantOptions,
+                    onSelect = { chosen ->
+                        selectedVariant = if (chosen == "Estándar" && variantsForSelectedYear.isEmpty()) "" else chosen
+                    },
+                    modifier = Modifier.weight(1.25f)
+                )
             }
 
             Row(
@@ -2109,5 +2122,303 @@ fun ServerConfigModalSheet(
                 )
             }
         }
+    }
+}
+
+/**
+ * Modal 9: Detalle público de producto con verificación explícita de compatibilidad vehicular,
+ * códigos técnicos (OEM, SKU, alternos y equivalencias), fuente técnica verificada (RN-02)
+ * y precio público bimonetario (RN-04, RN-19, RN-24).
+ */
+@Composable
+fun PartDetailModalSheet(
+    part: PartItem,
+    bcvRate: String,
+    isOffline: Boolean,
+    compatibilityStatus: PartCompatibilityStatus,
+    activeVehicleLabel: String?,
+    onSelectVehicle: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    KarsysSheetContainer(
+        title = "Detalle del repuesto",
+        onDismiss = onDismiss
+    ) {
+        // Cabecera de imagen del producto (o espacio en blanco limpio) con badges de categoría y disponibilidad
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = KarsysWhite,
+            border = BorderStroke(1.dp, KarsysBorderHairline)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(172.dp)
+            ) {
+                PartMediaStage(
+                    part = part,
+                    modifier = Modifier.matchParentSize()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = KarsysWhite.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, KarsysBorderHairline),
+                        shadowElevation = 1.dp
+                    ) {
+                        Text(
+                            text = part.category.displayName.uppercase(),
+                            color = KarsysBlack,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.5.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    AvailabilityBadge(
+                        isAvailable = part.isAvailable,
+                        isOffline = isOffline
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = part.name,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = KarsysBlack,
+                lineHeight = 22.sp
+            )
+            if (part.manufacturerBrand.isNotBlank()) {
+                Text(
+                    text = "Fabricante: ${part.manufacturerBrand}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysTextSecondary
+                )
+            }
+        }
+
+        if (compatibilityStatus != PartCompatibilityStatus.NO_VEHICLE_SELECTED) {
+            CompatibilityStatusBanner(
+                status = compatibilityStatus,
+                activeVehicleLabel = activeVehicleLabel.orEmpty(),
+                fallbackApplication = part.compatibleApplications.firstOrNull()
+                    ?: part.compatibleVehiclesLabel.takeIf { it.isNotBlank() }?.let {
+                        "$it (${part.yearsLabel})"
+                    }
+            )
+        } else {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = KarsysSurfaceApp,
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Selecciona un vehículo para validar si esta pieza es compatible.",
+                        fontSize = 11.5.sp,
+                        color = KarsysTextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        onClick = onSelectVehicle,
+                        shape = RoundedCornerShape(8.dp),
+                        color = KarsysWhite,
+                        border = BorderStroke(1.dp, KarsysBorderPrimary)
+                    ) {
+                        Text(
+                            text = "Elegir",
+                            color = KarsysTurquoise,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = KarsysSurfaceApp,
+            border = BorderStroke(1.dp, KarsysBorderHairline)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "REFERENCIAS TÉCNICAS",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysTextMuted,
+                    letterSpacing = 0.5.sp
+                )
+                DetailKeyValueRow(label = "Código OEM", value = part.oemCode)
+                if (part.internalSku.isNotBlank()) {
+                    DetailKeyValueRow(label = "SKU", value = part.internalSku)
+                }
+                if (part.alternateCode.isNotBlank()) {
+                    DetailKeyValueRow(label = "Código alterno", value = part.alternateCode)
+                }
+                if (part.equivalence.isNotBlank()) {
+                    DetailKeyValueRow(label = "Equivalencia", value = part.equivalence)
+                }
+                val detOpt = part.determinantOptions.firstOrNull()
+                if (!part.determinantVariableName.isNullOrBlank() && !detOpt.isNullOrBlank()) {
+                    DetailKeyValueRow(label = part.determinantVariableName, value = detOpt)
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = KarsysWhite,
+            border = BorderStroke(1.dp, KarsysBorderHairline)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "APLICACIONES VERIFICADAS",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysTextMuted,
+                    letterSpacing = 0.5.sp
+                )
+                val applications = when {
+                    part.isUniversal -> listOf("Aplicación universal · Compatible con todos los vehículos")
+                    part.compatibleApplications.isNotEmpty() -> part.compatibleApplications
+                    part.compatibleVehiclesLabel.isNotBlank() -> listOf("${part.compatibleVehiclesLabel} (${part.yearsLabel})")
+                    else -> listOf("${part.brand} ${part.model} (${part.yearsLabel})")
+                }
+                applications.forEach { app ->
+                    Text(
+                        text = "• $app",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysBlack,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            VerifiedShieldIcon(tint = KarsysTurquoise, size = 15.dp)
+            Text(
+                text = "Fuente verificada: ${part.technicalSource}",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KarsysTextSecondary
+            )
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (part.quoteRequired) {
+                Column {
+                    Text(
+                        text = "Precio por cotizar",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = KarsysBlack
+                    )
+                    Text(
+                        text = "Monto sujeto a cotización vigente",
+                        fontSize = 11.5.sp,
+                        color = KarsysTextSecondary
+                    )
+                }
+            } else {
+                Column {
+                    Text(
+                        text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = KarsysBlack
+                    )
+                    Text(
+                        text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysTextSecondary
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text(text = "Cerrar", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailKeyValueRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = KarsysTextSecondary,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = value,
+            fontSize = 12.5.sp,
+            color = KarsysBlack,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End
+        )
     }
 }
