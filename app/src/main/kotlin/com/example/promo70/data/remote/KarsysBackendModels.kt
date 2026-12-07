@@ -184,7 +184,17 @@ data class CarDto(
 )
 
 @Serializable
+data class CarModelSummaryDto(
+    val id: ScalarString,
+    val name: String,
+    val carBrandId: ScalarString? = null,
+    val carBrand: CarBrandRefDto? = null
+)
+
+@Serializable
 data class VehicleCatalogQueryData(
+    val carBrands: List<VehicleOptionDto> = emptyList(),
+    val carModels: List<CarModelSummaryDto> = emptyList(),
     val vehicleBrands: List<VehicleOptionDto> = emptyList(),
     val cars: List<CarDto> = emptyList()
 )
@@ -278,6 +288,7 @@ data class ProductDto(
     val qtyAvailable: ScalarString = "0",
     val qtyReserved: ScalarString = "0",
     val technicalSpecs: JsonElement? = null,
+    val imageUrl: String? = null,
     val category: ProductCategoryDto,
     val productAlternateCodes: List<ProductAlternateCodeDto> = emptyList(),
     val productEquivalencesAsProduct: List<ProductEquivalenceDto> = emptyList(),
@@ -329,6 +340,7 @@ data class PublicProductDto(
     val category: PublicCategoryDto,
     val alternateCodes: List<String> = emptyList(),
     val technicalSpecs: JsonElement? = null,
+    val imageUrl: String? = null,
     val price: PublicPriceDto = PublicPriceDto(),
     val equivalents: List<PublicProductSummaryDto> = emptyList(),
     val compatibility: PublicCompatibilityDto? = null

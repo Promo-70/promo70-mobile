@@ -20,10 +20,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Fuente de datos remota GraphQL para el backend NestJS + Prisma de Karsys.
@@ -343,8 +345,16 @@ class KarsysRemoteDataSource(
             deserializer = VehicleCatalogQueryData.serializer()
         )
         val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-        val grouped = data.cars.groupBy {
-            Triple(it.carModel.carBrand.id, it.carModel.carBrand.name, it.carModel.id) to it.carModel.name
+        val brandsById = (data.carBrands + data.vehicleBrands).associateBy { it.id }
+        val modelsById = data.carModels.associateBy { it.id }
+        val grouped = data.cars.groupBy { car ->
+            val modelDto = modelsById[car.carModelId]
+            val brandId = modelDto?.carBrand?.id ?: modelDto?.carBrandId ?: car.carModel.carBrand.id
+            val brandName = brandsById[brandId]?.name
+                ?: modelDto?.carBrand?.name
+                ?: car.carModel.carBrand.name
+            val modelName = modelDto?.name ?: car.carModel.name
+            Triple(brandId, brandName, car.carModel.id) to modelName
         }
         return grouped.map { (key, cars) ->
             val (brandAndModelIds, modelName) = key
@@ -361,19 +371,20 @@ class KarsysRemoteDataSource(
                     label = label,
                     yearFrom = car.yearFrom,
                     yearTo = car.yearTo ?: currentYear,
+                    engineId = car.engine.id,
                     engineCode = car.engine.code,
                     displacementL = car.engine.displacementL,
                     transmission = car.transmission.orEmpty(),
                     versionTrim = car.versionTrim.orEmpty()
                 )
-            }
+            }.sortedWith(compareByDescending<VehicleCarVariant> { it.yearTo }.thenBy { it.label })
 
             val variantLabels = carVariants.map { it.label }.distinct()
             VehicleModelSpec(
                 brand = brandName,
                 model = modelName,
                 years = years,
-                variantName = if (variantLabels.size > 1) "Motorización" else null,
+                variantName = if (variantLabels.isNotEmpty()) "Variante / Motorización" else null,
                 variants = variantLabels,
                 brandId = brandId,
                 modelId = modelId,
@@ -798,9 +809,40 @@ class KarsysRemoteDataSource(
         val isAvailable = availableQty > BigDecimal.ZERO
 
         val compatibleCarIds = compatCars.map { it.id }.distinct()
-        val compatibleVehiclesLabel = compatCars.map {
-            "${it.carModel.carBrand.name} ${it.carModel.name}"
-        }.distinct().joinToString(" · ")
+        val compatibleEngineIds = dto.productCompatibilities
+            .filter { it.car == null }
+            .mapNotNull { it.engine?.id }
+            .distinct()
+        val compatibleVehiclesLabel = buildList {
+            compatCars.map { "${it.carModel.carBrand.name} ${it.carModel.name}" }.distinct().forEach { add(it) }
+            if (isEmpty()) {
+                compatEngines.map { "Motor ${it.displacementL}L ${it.code}" }.distinct().forEach { add(it) }
+            }
+        }.joinToString(" · ")
+        val compatibleApplications = buildList {
+            dto.productCompatibilities.forEach { compat ->
+                val detSuffix = compat.determinantVariableValue?.trim()?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                val car = compat.car
+                val engine = compat.engine
+                if (car != null) {
+                    val range = if (car.yearTo != null && car.yearTo != car.yearFrom) {
+                        "${car.yearFrom}–${car.yearTo}"
+                    } else if (car.yearTo == null) {
+                        "${car.yearFrom}+"
+                    } else {
+                        "${car.yearFrom}"
+                    }
+                    val variant = formatCarVariantLabel(car)
+                    add("${car.carModel.carBrand.name} ${car.carModel.name} ($range) · $variant$detSuffix")
+                } else if (engine != null) {
+                    add("Motor ${engine.displacementL}L ${engine.code}$detSuffix")
+                }
+            }
+        }.distinct()
+
+        val resolvedImageUrl = normalizeValidImageUrl(
+            dto.imageUrl ?: extractImageUrlFromTechnicalSpecs(dto.technicalSpecs)
+        )
 
         return PartItem(
             id = dto.publicId,
@@ -825,7 +867,12 @@ class KarsysRemoteDataSource(
             determinantOptions = determinantOpts,
             quoteRequired = quoteRequired,
             compatibleCarIds = compatibleCarIds,
-            compatibleVehiclesLabel = compatibleVehiclesLabel
+            compatibleEngineIds = compatibleEngineIds,
+            compatibleVehiclesLabel = compatibleVehiclesLabel,
+            compatibleApplications = compatibleApplications,
+            internalSku = dto.internalSku,
+            hasExplicitCompatibilityData = true,
+            imageUrl = resolvedImageUrl
         )
     }
 
@@ -838,7 +885,8 @@ class KarsysRemoteDataSource(
     ): PartItem {
         val isUniversal = dto.compatibility?.level == "UNIVERSAL" ||
             (existingPart?.isUniversal ?: dto.category.slug.startsWith("lubricantes")) ||
-            dto.category.slug.startsWith("electrico")
+            dto.category.slug.startsWith("electrico") ||
+            dto.category.slug.startsWith("iluminacion")
         val mappedCategory = PartCategory.fromSlugOrName(dto.category.slug, dto.category.name)
 
         val altCode = dto.alternateCodes.joinToString(" / ")
@@ -854,6 +902,12 @@ class KarsysRemoteDataSource(
         val priceDecimal = dto.price.usd?.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val quoteRequired = dto.price.quoteRequired || priceDecimal <= BigDecimal.ZERO
         val determinantVal = dto.compatibility?.determinantValue
+
+        val resolvedImageUrl = normalizeValidImageUrl(
+            dto.imageUrl
+                ?: extractImageUrlFromTechnicalSpecs(dto.technicalSpecs)
+                ?: existingPart?.imageUrl
+        )
 
         return PartItem(
             id = dto.id,
@@ -882,7 +936,12 @@ class KarsysRemoteDataSource(
             priceVesSnapshot = dto.price.ves,
             compatibilityLevel = dto.compatibility?.level,
             compatibleCarIds = existingPart?.compatibleCarIds.orEmpty(),
-            compatibleVehiclesLabel = existingPart?.compatibleVehiclesLabel.orEmpty()
+            compatibleEngineIds = existingPart?.compatibleEngineIds.orEmpty(),
+            compatibleVehiclesLabel = existingPart?.compatibleVehiclesLabel.orEmpty(),
+            compatibleApplications = existingPart?.compatibleApplications.orEmpty(),
+            internalSku = existingPart?.internalSku.orEmpty(),
+            hasExplicitCompatibilityData = existingPart?.hasExplicitCompatibilityData ?: true,
+            imageUrl = resolvedImageUrl
         )
     }
 
@@ -967,12 +1026,38 @@ class KarsysRemoteDataSource(
             return "Por código OEM"
         }
 
+        private val IMAGE_SPEC_KEYS = setOf("imageurl", "image_url", "image", "photourl", "photo_url")
+
+        internal fun normalizeValidImageUrl(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val parsed = trimmed.toHttpUrlOrNull() ?: return null
+            return if (parsed.scheme == "http" || parsed.scheme == "https") {
+                parsed.toString()
+            } else {
+                null
+            }
+        }
+
+        internal fun extractImageUrlFromTechnicalSpecs(specs: JsonElement?): String? {
+            val obj = runCatching { specs?.jsonObject }.getOrNull() ?: return null
+            for ((key, value) in obj.entries) {
+                if (key.lowercase(Locale.ROOT) in IMAGE_SPEC_KEYS) {
+                    val raw = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    normalizeValidImageUrl(raw)?.let { return it }
+                }
+            }
+            return null
+        }
+
         private fun formatTechnicalSpecsSummary(specs: JsonElement?): String {
             val obj = runCatching { specs?.jsonObject }.getOrNull() ?: return ""
-            return obj.entries.joinToString(" · ") { (k, v) ->
-                val valStr = runCatching { v.jsonPrimitive.content }.getOrElse { v.toString() }
-                "${k.replace('_', ' ')}: $valStr"
-            }
+            return obj.entries
+                .filterNot { (k, _) -> k.lowercase(Locale.ROOT) in IMAGE_SPEC_KEYS }
+                .joinToString(" · ") { (k, v) ->
+                    val valStr = runCatching { v.jsonPrimitive.content }.getOrElse { v.toString() }
+                    "${k.replace('_', ' ')}: $valStr"
+                }
         }
 
         private fun normalizeRateValue(raw: String): String {
@@ -1140,9 +1225,18 @@ class KarsysRemoteDataSource(
 
         private const val VEHICLE_CATALOG_QUERY = """
             query VehicleCatalog {
-              vehicleBrands {
+              carBrands(where: { isActive: true }, take: 100) {
                 id
                 name
+              }
+              carModels(where: { isActive: true }, take: 200) {
+                id
+                name
+                carBrandId
+                carBrand {
+                  id
+                  name
+                }
               }
               cars(where: { isActive: true }, take: 500) {
                 id

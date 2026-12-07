@@ -1,25 +1,33 @@
 package com.example.promo70.ui.karsys.components
 
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,56 +37,127 @@ import com.example.promo70.ui.theme.KarsysBlack
 import com.example.promo70.ui.theme.KarsysBorderStrong
 import com.example.promo70.ui.theme.KarsysBurgundy
 import com.example.promo70.ui.theme.KarsysSilverGray
-import com.example.promo70.ui.theme.KarsysSurfaceApp
 import com.example.promo70.ui.theme.KarsysSurfaceSubtle
 import com.example.promo70.ui.theme.KarsysTurquoise
 import com.example.promo70.ui.theme.KarsysWhite
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
- * Escenario técnico con cuadrícula de ingeniería e ilustración vectorial dedicada
- * para cada familia de repuesto automotriz (usando exclusivamente tokens Karsys).
+ * Cargador ligero con caché en memoria para imágenes remotas de productos provenientes
+ * del backend. No dibuja respaldos vectoriales cuando no existe imagen válida.
+ */
+private object ProductImageLoader {
+    private const val MAX_DECODED_DIMENSION_PX = 1080
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val cache = LruCache<String, ImageBitmap>(32)
+
+    fun normalizeUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        return if ((parsed.scheme == "http") || (parsed.scheme == "https")) {
+            parsed.toString()
+        } else {
+            null
+        }
+    }
+
+    fun getCached(url: String): ImageBitmap? = synchronized(cache) { cache[url] }
+
+    suspend fun load(url: String): ImageBitmap? {
+        getCached(url)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val request = Request.Builder().url(url).get().build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext null
+                    val bytes = response.body.bytes()
+                    if (bytes.isEmpty()) return@withContext null
+                    val decoded = decodeSampledBitmap(bytes)?.asImageBitmap() ?: return@withContext null
+                    synchronized(cache) { cache.put(url, decoded) }
+                    decoded
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        while (
+            bounds.outWidth / sampleSize > MAX_DECODED_DIMENSION_PX ||
+            bounds.outHeight / sampleSize > MAX_DECODED_DIMENSION_PX
+        ) {
+            sampleSize *= 2
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+    }
+}
+
+/**
+ * Contenedor de imagen para tarjetas y detalle de repuesto.
+ *
+ * - Si [PartItem.imageUrl] contiene una URL válida desde el backend, descarga y muestra la imagen.
+ * - Si el backend no devuelve imagen (`null` o vacío) o no puede cargarse, mantiene el espacio
+ *   completamente limpio en blanco sin ilustraciones vectoriales ni íconos de respaldo.
  */
 @Composable
 fun PartMediaStage(
     part: PartItem,
     modifier: Modifier = Modifier,
-    showGridBackground: Boolean = true
 ) {
+    val validUrl = ProductImageLoader.normalizeUrl(part.imageUrl)
+    val isPreview = LocalInspectionMode.current
+    val loadedBitmap by produceState(
+        initialValue = validUrl?.let { ProductImageLoader.getCached(it) },
+        key1 = validUrl,
+        key2 = isPreview
+    ) {
+        value = if (validUrl != null && !isPreview) {
+            ProductImageLoader.load(validUrl)
+        } else {
+            null
+        }
+    }
+
     Box(
-        modifier = modifier
-            .background(
-                brush = Brush.radialGradient(
-                    colors = listOf(KarsysWhite, KarsysSurfaceApp, KarsysSurfaceSubtle)
-                )
-            ),
+        modifier = modifier.background(KarsysWhite),
         contentAlignment = Alignment.Center
     ) {
-        if (showGridBackground) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 22.dp.toPx()
-                val gridColor = KarsysSilverGray.copy(alpha = 0.14f)
-                var x = 0f
-                while (x <= size.width) {
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    x += step
-                }
-                var y = 0f
-                while (y <= size.height) {
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-            }
+        loadedBitmap?.let { bitmap ->
+            Image(
+                bitmap = bitmap,
+                contentDescription = part.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (part.isAvailable) 1f else 0.55f)
+            )
         }
-
-        PartTechnicalArtwork(
-            part = part,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .alpha(if (part.isAvailable) 1f else 0.52f)
-        )
     }
 }
 

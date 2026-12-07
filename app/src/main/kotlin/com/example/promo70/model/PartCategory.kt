@@ -26,7 +26,11 @@ enum class PartCategory(val displayName: String) {
                 normalizedSlug.startsWith("frenos") || normalizedName.contains("freno") -> BRAKES
                 normalizedSlug.startsWith("suspension") || normalizedName.contains("suspensi") || normalizedName.contains("amortiguador") -> SUSPENSION
                 normalizedSlug.startsWith("lubricantes") || normalizedName.contains("lubricante") || normalizedName.contains("aceite de motor") -> LUBRICANTS
-                normalizedSlug.startsWith("electrico") || normalizedName.contains("eléctric") || normalizedName.contains("bombillo") -> ELECTRICAL
+                normalizedSlug.startsWith("electrico") ||
+                    normalizedSlug.contains("iluminaci") ||
+                    normalizedName.contains("eléctric") ||
+                    normalizedName.contains("iluminaci") ||
+                    normalizedName.contains("bombillo") -> ELECTRICAL
                 normalizedSlug.startsWith("transmision") || normalizedName.contains("transmisi") -> TRANSMISSION
                 normalizedSlug.startsWith("motor") || normalizedName.contains("motor") || normalizedName.contains("buj") -> ENGINE
                 normalizedSlug.contains("universal") || normalizedName.contains("universal") -> UNIVERSAL

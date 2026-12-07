@@ -82,6 +82,22 @@ data class BackendCategoryRef(
 )
 
 /**
+ * Resultado de evaluación de compatibilidad de un repuesto frente al vehículo filtrado.
+ */
+enum class PartCompatibilityStatus {
+    NO_VEHICLE_SELECTED,
+    COMPATIBLE_DIRECT,
+    COMPATIBLE_ENGINE,
+    COMPATIBLE_UNIVERSAL,
+    NOT_COMPATIBLE;
+
+    val isCompatible: Boolean
+        get() = this == COMPATIBLE_DIRECT ||
+            this == COMPATIBLE_ENGINE ||
+            this == COMPATIBLE_UNIVERSAL
+}
+
+/**
  * Hojas modales inferiores (`BottomSheet`) disponibles en el flujo de la app.
  */
 sealed interface KarsysActiveModal {
@@ -101,6 +117,7 @@ sealed interface KarsysActiveModal {
     ) : KarsysActiveModal
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
     data object ServerConfig : KarsysActiveModal
+    data class PartDetail(val partId: String) : KarsysActiveModal
 }
 
 /**
@@ -145,45 +162,132 @@ data class KarsysClientUiState(
     val isGuest: Boolean
         get() = customer == null
 
+    val hasAnyActiveFilter: Boolean
+        get() = activeVehicleFilter != null ||
+            searchQuery.isNotBlank() ||
+            activeCategory != PartCategory.ALL
+
+    /**
+     * Evalúa con precisión si un repuesto es compatible o no compatible con el vehículo activo.
+     */
+    fun evaluatePartCompatibility(part: PartItem): PartCompatibilityStatus {
+        val filter = activeVehicleFilter ?: return PartCompatibilityStatus.NO_VEHICLE_SELECTED
+        if (part.isUniversal) return PartCompatibilityStatus.COMPATIBLE_UNIVERSAL
+
+        val remoteVehicleHits = vehicleSearchParts
+        if (remoteVehicleHits != null) {
+            val remoteMatch = remoteVehicleHits.firstOrNull { it.publicId == part.publicId }
+            if (remoteMatch != null) {
+                return when (remoteMatch.compatibilityLevel?.uppercase()) {
+                    "UNIVERSAL" -> PartCompatibilityStatus.COMPATIBLE_UNIVERSAL
+                    "ENGINE" -> PartCompatibilityStatus.COMPATIBLE_ENGINE
+                    else -> PartCompatibilityStatus.COMPATIBLE_DIRECT
+                }
+            }
+            if (part.hasExplicitCompatibilityData) {
+                return PartCompatibilityStatus.NOT_COMPATIBLE
+            }
+        }
+
+        val hasExplicitMatrix = part.hasExplicitCompatibilityData ||
+            part.compatibleCarIds.isNotEmpty() ||
+            part.compatibleEngineIds.isNotEmpty()
+
+        if (hasExplicitMatrix) {
+            if (!filter.carId.isNullOrBlank()) {
+                if (filter.carId in part.compatibleCarIds) {
+                    return PartCompatibilityStatus.COMPATIBLE_DIRECT
+                }
+                if (!filter.engineId.isNullOrBlank() && filter.engineId in part.compatibleEngineIds) {
+                    return PartCompatibilityStatus.COMPATIBLE_ENGINE
+                }
+                return PartCompatibilityStatus.NOT_COMPATIBLE
+            }
+
+            val spec = vehicleCatalog.firstOrNull {
+                it.brand.equals(filter.brand, ignoreCase = true) &&
+                    it.model.equals(filter.model, ignoreCase = true)
+            }
+            val variantsForYear = spec?.variantsForYear(filter.year).orEmpty()
+            if (variantsForYear.isNotEmpty()) {
+                if (variantsForYear.any { it.carId in part.compatibleCarIds }) {
+                    return PartCompatibilityStatus.COMPATIBLE_DIRECT
+                }
+                if (variantsForYear.any { it.engineId.isNotBlank() && it.engineId in part.compatibleEngineIds }) {
+                    return PartCompatibilityStatus.COMPATIBLE_ENGINE
+                }
+                return PartCompatibilityStatus.NOT_COMPATIBLE
+            }
+            return PartCompatibilityStatus.NOT_COMPATIBLE
+        }
+
+        return if (part.brand.equals(filter.brand, ignoreCase = true) &&
+            part.model.equals(filter.model, ignoreCase = true)
+        ) {
+            PartCompatibilityStatus.COMPATIBLE_DIRECT
+        } else {
+            PartCompatibilityStatus.NOT_COMPATIBLE
+        }
+    }
+
     /**
      * Lista de repuestos filtrada por vehículo compatible (o universal), categoría y consulta textual.
+     *
+     * Cuando existe una búsqueda por código/nombre y además un vehículo activo, se conservan los
+     * repuestos coincidentes ordenados primero los compatibles y luego los no compatibles para
+     * mostrar con claridad el indicador de compatibilidad en pantalla.
      */
     val filteredCatalogParts: List<PartItem>
         get() {
             val query = searchQuery.trim().lowercase()
             val normalizedCodeQuery = query.replace("-", "").replace(" ", "")
 
-            if (query.isNotEmpty() && remoteCodeSearchParts != null) {
-                val merged = (remoteCodeSearchParts + partsCatalog).distinctBy { it.publicId }
-                return merged.filter { part ->
-                    val matchesRemoteHit = remoteCodeSearchParts.any { it.publicId == part.publicId }
+            if (query.isNotEmpty()) {
+                val basePool = if (remoteCodeSearchParts != null) {
+                    (remoteCodeSearchParts + partsCatalog).distinctBy { it.publicId }
+                } else {
+                    partsCatalog
+                }
+                val matching = basePool.filter { part ->
+                    val matchesRemoteHit = remoteCodeSearchParts?.any { it.publicId == part.publicId } == true
                     val matchesLocalText = partMatchesText(part, query, normalizedCodeQuery)
                     val matchesCategory = partMatchesCategory(part, activeCategory)
-                    val matchesVehicle = activeVehicleFilter?.let { filter ->
-                        partMatchesVehicle(part, filter)
-                    } ?: true
-                    (matchesRemoteHit || matchesLocalText) && matchesCategory && matchesVehicle
+                    (matchesRemoteHit || matchesLocalText) && matchesCategory
+                }
+                return if (activeVehicleFilter != null) {
+                    matching.sortedBy { part ->
+                        when (evaluatePartCompatibility(part)) {
+                            PartCompatibilityStatus.COMPATIBLE_DIRECT -> 0
+                            PartCompatibilityStatus.COMPATIBLE_ENGINE -> 1
+                            PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> 2
+                            PartCompatibilityStatus.NOT_COMPATIBLE -> 3
+                            PartCompatibilityStatus.NO_VEHICLE_SELECTED -> 4
+                        }
+                    }
+                } else {
+                    matching
                 }
             }
 
             if (activeVehicleFilter != null && vehicleSearchParts != null) {
                 return vehicleSearchParts.filter { part ->
-                    partMatchesCategory(part, activeCategory) &&
-                        (query.isEmpty() || partMatchesText(part, query, normalizedCodeQuery))
+                    partMatchesCategory(part, activeCategory)
                 }
             }
 
             return partsCatalog.filter { part ->
-                val matchesVehicle = activeVehicleFilter?.let { filter ->
-                    partMatchesVehicle(part, filter)
-                } ?: true
-
+                val matchesVehicle = activeVehicleFilter == null ||
+                    evaluatePartCompatibility(part).isCompatible
                 val matchesCategory = partMatchesCategory(part, activeCategory)
-                val matchesSearch = query.isEmpty() || partMatchesText(part, query, normalizedCodeQuery)
-
-                matchesVehicle && matchesCategory && matchesSearch
+                matchesVehicle && matchesCategory
             }
         }
+
+    fun findPartById(partId: String): PartItem? {
+        return partsCatalog.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: vehicleSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: remoteCodeSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+    }
 
     val totalCartQuantity: Int
         get() = cartItems.sumOf { it.quantity }
@@ -211,6 +315,10 @@ data class KarsysClientUiState(
 
     val catalogSectionHeading: String
         get() = when {
+            searchQuery.isNotBlank() && activeVehicleFilter != null ->
+                "Resultados · ${activeVehicleFilter.brand} ${activeVehicleFilter.model}"
+            searchQuery.isNotBlank() ->
+                "Resultados de búsqueda"
             activeVehicleFilter != null ->
                 "Compatibles · ${activeVehicleFilter.brand} ${activeVehicleFilter.model}"
             activeCategory != PartCategory.ALL ->
@@ -230,13 +338,6 @@ data class KarsysClientUiState(
         return inlinePartVariants[part.id].orEmpty()
     }
 
-    private fun partMatchesVehicle(part: PartItem, filter: ActiveVehicleFilter): Boolean {
-        if (part.isUniversal) return true
-        if (filter.carId != null && filter.carId in part.compatibleCarIds) return true
-        if (part.brand == filter.brand && part.model == filter.model) return true
-        return part.compatibleVehiclesLabel.contains("${filter.brand} ${filter.model}", ignoreCase = true)
-    }
-
     private fun partMatchesCategory(part: PartItem, category: PartCategory): Boolean {
         return when (category) {
             PartCategory.ALL -> true
@@ -252,14 +353,22 @@ data class KarsysClientUiState(
     ): Boolean {
         val normOem = part.oemCode.lowercase().replace("-", "").replace(" ", "")
         val normAlt = part.alternateCode.lowercase().replace("-", "").replace(" ", "")
+        val normSku = part.internalSku.lowercase().replace("-", "").replace(" ", "")
         return part.name.lowercase().contains(query) ||
             part.oemCode.lowercase().contains(query) ||
             part.alternateCode.lowercase().contains(query) ||
+            part.internalSku.lowercase().contains(query) ||
             part.equivalence.lowercase().contains(query) ||
             part.brand.lowercase().contains(query) ||
             part.model.lowercase().contains(query) ||
             part.manufacturerBrand.lowercase().contains(query) ||
-            (normalizedCodeQuery.isNotEmpty() && (normOem.contains(normalizedCodeQuery) || normAlt.contains(normalizedCodeQuery)))
+            (
+                normalizedCodeQuery.isNotEmpty() && (
+                    normOem.contains(normalizedCodeQuery) ||
+                        normAlt.contains(normalizedCodeQuery) ||
+                        normSku.contains(normalizedCodeQuery)
+                    )
+                )
     }
 
     companion object {

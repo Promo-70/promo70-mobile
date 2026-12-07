@@ -192,12 +192,33 @@ class KarsysClientViewModel(
         _uiState.update { it.copy(searchQuery = "", remoteCodeSearchParts = null) }
     }
 
+    /**
+     * Reinicia búsqueda, filtro vehicular y categoría de catálogo para comenzar una nueva consulta.
+     */
+    fun clearAllFilters() {
+        remoteSearchJob?.cancel()
+        vehicleSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                remoteCodeSearchParts = null,
+                activeVehicleFilter = null,
+                vehicleSearchParts = null,
+                pendingVariantPrompt = null,
+                activeCategory = PartCategory.ALL,
+                activeModal = KarsysActiveModal.None,
+                toastMessage = "Filtros reiniciados · Mostrando todo el catálogo"
+            )
+        }
+    }
+
+    fun openPartDetailModal(partId: String) {
+        if (findPartByIdInState(partId) == null) return
+        _uiState.update { it.copy(activeModal = KarsysActiveModal.PartDetail(partId)) }
+    }
+
     fun selectCategory(category: PartCategory) {
         _uiState.update { it.copy(activeCategory = category) }
-        val activeFilter = _uiState.value.activeVehicleFilter
-        if (activeFilter != null) {
-            triggerRemoteVehicleSearch(filter = activeFilter, determinantValue = null)
-        }
     }
 
     fun dismissToast() {
@@ -384,9 +405,24 @@ class KarsysClientViewModel(
         variantValue: String
     ) {
         val spec = findVehicleSpecInState(brand, model)
-        val matchedCar = spec?.carVariants?.firstOrNull {
+        val yearCandidates = spec?.variantsForYear(year).orEmpty()
+        val matchedCar = yearCandidates.firstOrNull {
             variantValue.isNotBlank() && it.label == variantValue
-        } ?: if (spec?.carVariants?.size == 1) spec.carVariants.first() else null
+        } ?: spec?.carVariants?.firstOrNull {
+            variantValue.isNotBlank() && it.label == variantValue
+        } ?: if (yearCandidates.size == 1) {
+            yearCandidates.first()
+        } else if (spec?.carVariants?.size == 1) {
+            spec.carVariants.first()
+        } else {
+            null
+        }
+
+        val resolvedVariantLabel = when {
+            matchedCar != null -> matchedCar.label
+            spec?.variantName != null -> variantValue
+            else -> ""
+        }
 
         val filter = ActiveVehicleFilter(
             source = VehicleFilterSource.QUICK,
@@ -394,10 +430,11 @@ class KarsysClientViewModel(
             model = model,
             year = year,
             variantName = spec?.variantName,
-            variantValue = if (spec?.variantName != null) variantValue else (matchedCar?.label ?: ""),
+            variantValue = resolvedVariantLabel,
             brandId = spec?.brandId,
             modelId = spec?.modelId,
-            carId = matchedCar?.carId
+            carId = matchedCar?.carId,
+            engineId = matchedCar?.engineId?.takeIf { it.isNotBlank() }
         )
         _uiState.update {
             it.copy(
@@ -405,7 +442,7 @@ class KarsysClientViewModel(
                 vehicleSearchParts = null,
                 pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Filtrando para $brand $model $year"
+                toastMessage = "Filtrando para ${filter.fullReferenceLabel}"
             )
         }
         triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
@@ -414,9 +451,11 @@ class KarsysClientViewModel(
     fun selectSavedVehicleFilter(vehiclePublicId: String) {
         val saved = _uiState.value.savedVehicles.firstOrNull { it.publicId == vehiclePublicId } ?: return
         val spec = findVehicleSpecInState(saved.brand, saved.model)
-        val resolvedCarId = saved.carId ?: spec?.carVariants?.firstOrNull {
-            saved.variantValue.isNotBlank() && it.label == saved.variantValue
-        }?.carId
+        val matchedCar = spec?.carVariants?.firstOrNull {
+            (!saved.carId.isNullOrBlank() && it.carId == saved.carId) ||
+                (saved.variantValue.isNotBlank() && it.label == saved.variantValue && it.matchesYear(saved.year)) ||
+                (saved.variantValue.isNotBlank() && it.label == saved.variantValue)
+        }
 
         val filter = ActiveVehicleFilter(
             id = saved.publicId,
@@ -430,7 +469,8 @@ class KarsysClientViewModel(
             plate = saved.plate,
             brandId = spec?.brandId,
             modelId = spec?.modelId,
-            carId = resolvedCarId
+            carId = saved.carId ?: matchedCar?.carId,
+            engineId = matchedCar?.engineId?.takeIf { it.isNotBlank() }
         )
         _uiState.update {
             it.copy(
@@ -450,9 +490,12 @@ class KarsysClientViewModel(
         val prompt = _uiState.value.pendingVariantPrompt ?: return
 
         if (prompt.field == "carId") {
+            val spec = findVehicleSpecInState(currentFilter.brand, currentFilter.model)
+            val matchedCar = spec?.carVariants?.firstOrNull { it.carId == option.value }
             val updatedFilter = currentFilter.copy(
                 carId = option.value,
-                variantValue = option.label
+                variantValue = option.label,
+                engineId = matchedCar?.engineId?.takeIf { it.isNotBlank() } ?: currentFilter.engineId
             )
             _uiState.update {
                 it.copy(
@@ -476,8 +519,6 @@ class KarsysClientViewModel(
         val modelId = filter.modelId ?: return
         if (state.isOffline || state.serverReachable != true) return
 
-        val categoryId = resolveBackendCategoryId(state.activeCategory, state.backendCategories)
-
         vehicleSearchJob?.cancel()
         vehicleSearchJob = viewModelScope.launch {
             val outcome = repository.searchRemoteByVehicle(
@@ -485,7 +526,7 @@ class KarsysClientViewModel(
                 modelId = modelId,
                 year = filter.year,
                 carId = filter.carId,
-                categoryId = categoryId,
+                categoryId = null,
                 determinantValue = determinantValue
             ).getOrNull() ?: return@launch
 
@@ -1364,7 +1405,12 @@ class KarsysClientViewModel(
                     determinantOptions = item.determinantOptions.ifEmpty { match.determinantOptions },
                     requiresVariant = item.requiresVariant || match.requiresVariant,
                     compatibleCarIds = item.compatibleCarIds.ifEmpty { match.compatibleCarIds },
-                    compatibleVehiclesLabel = item.compatibleVehiclesLabel.ifBlank { match.compatibleVehiclesLabel }
+                    compatibleEngineIds = item.compatibleEngineIds.ifEmpty { match.compatibleEngineIds },
+                    compatibleVehiclesLabel = item.compatibleVehiclesLabel.ifBlank { match.compatibleVehiclesLabel },
+                    compatibleApplications = item.compatibleApplications.ifEmpty { match.compatibleApplications },
+                    internalSku = item.internalSku.ifBlank { match.internalSku },
+                    hasExplicitCompatibilityData = item.hasExplicitCompatibilityData || match.hasExplicitCompatibilityData,
+                    imageUrl = item.imageUrl ?: match.imageUrl
                 )
             } else {
                 item

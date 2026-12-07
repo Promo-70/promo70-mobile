@@ -35,5 +35,10 @@ data class PartItem(
     val priceVesSnapshot: String? = null,
     val compatibilityLevel: String? = null,
     val compatibleCarIds: List<String> = emptyList(),
-    val compatibleVehiclesLabel: String = ""
+    val compatibleEngineIds: List<String> = emptyList(),
+    val compatibleVehiclesLabel: String = "",
+    val compatibleApplications: List<String> = emptyList(),
+    val internalSku: String = "",
+    val hasExplicitCompatibilityData: Boolean = false,
+    val imageUrl: String? = null
 )

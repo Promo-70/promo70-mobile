@@ -57,8 +57,10 @@ import com.example.promo70.ui.karsys.components.FloatingQuickCartBar
 import com.example.promo70.ui.karsys.components.KarsysBottomNavigationBar
 import com.example.promo70.ui.karsys.components.KarsysBrandHeader
 import com.example.promo70.ui.karsys.components.KarsysStatusAndBcvStrip
+import androidx.compose.foundation.BorderStroke
 import com.example.promo70.ui.karsys.components.OrdersTabContent
 import com.example.promo70.ui.karsys.components.PartCatalogCard
+import com.example.promo70.ui.karsys.components.PartDetailModalSheet
 import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
 import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
@@ -69,7 +71,12 @@ import com.example.promo70.ui.karsys.components.VariantPromptBanner
 import com.example.promo70.ui.karsys.components.VehiclePickerModalSheet
 import com.example.promo70.ui.karsys.components.VehiclesTabContent
 import com.example.promo70.ui.theme.KarsysBlack
+import com.example.promo70.ui.theme.KarsysBorderDefault
+import com.example.promo70.ui.theme.KarsysBorderSecondary
+import com.example.promo70.ui.theme.KarsysBurgundy
 import com.example.promo70.ui.theme.KarsysSurfaceApp
+import com.example.promo70.ui.theme.KarsysSurfaceSecondarySoft
+import com.example.promo70.ui.theme.KarsysTextSecondary
 import com.example.promo70.ui.theme.KarsysWhite
 import com.example.promo70.ui.theme.Promo70Theme
 import kotlinx.coroutines.delay
@@ -81,7 +88,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun KarsysClientScreen(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    presentationMode: Boolean = true
 ) {
     val appContext = LocalContext.current.applicationContext
     val viewModel: KarsysClientViewModel = viewModel {
@@ -149,6 +157,9 @@ fun KarsysClientScreen(
         onSelectVariantPromptOption = viewModel::resolveVehicleSearchVariantPrompt,
         onDeliveryAddressChange = viewModel::updateDeliveryAddress,
         onRequestQuote = viewModel::requestQuoteForPart,
+        onClearAllFilters = viewModel::clearAllFilters,
+        onOpenPartDetail = viewModel::openPartDetailModal,
+        presentationMode = presentationMode,
         modifier = modifier
     )
 }
@@ -210,7 +221,10 @@ fun KarsysClientScreenContent(
     onSaveServerConfig: (String) -> Unit = {},
     onSelectVariantPromptOption: (VariantPromptOption) -> Unit = {},
     onDeliveryAddressChange: (String) -> Unit = {},
-    onRequestQuote: (String) -> Unit = {}
+    onRequestQuote: (String) -> Unit = {},
+    onClearAllFilters: () -> Unit = {},
+    onOpenPartDetail: (String) -> Unit = {},
+    presentationMode: Boolean = true
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -219,37 +233,41 @@ fun KarsysClientScreenContent(
             Column(modifier = Modifier.fillMaxWidth()) {
                 KarsysBrandHeader(
                     customer = uiState.customer,
-                    onAccountClick = onAccountHeaderClick
+                    onAccountClick = onAccountHeaderClick,
+                    showAccountAction = !presentationMode
                 )
                 KarsysStatusAndBcvStrip(
                     isOffline = uiState.isOffline,
                     bcvRate = uiState.currentBcvRate,
                     serverReachable = uiState.serverReachable,
                     lastSyncedAtLabel = uiState.lastSyncedAtLabel,
-                    onStatusClick = onOpenServerConfig
+                    onStatusClick = onOpenServerConfig,
+                    isInteractive = !presentationMode
                 )
             }
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
-                    visible = uiState.totalCartQuantity > 0,
-                    enter = slideInVertically { it / 2 } + fadeIn(),
-                    exit = slideOutVertically { it / 2 } + fadeOut()
-                ) {
-                    FloatingQuickCartBar(
-                        totalQuantity = uiState.totalCartQuantity,
-                        formattedTotalUsd = uiState.formattedTotalCartUsd,
-                        formattedTotalVes = uiState.formattedTotalCartVes,
-                        onOpenCart = onOpenQuickOrderModal
+            if (!presentationMode) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = uiState.totalCartQuantity > 0,
+                        enter = slideInVertically { it / 2 } + fadeIn(),
+                        exit = slideOutVertically { it / 2 } + fadeOut()
+                    ) {
+                        FloatingQuickCartBar(
+                            totalQuantity = uiState.totalCartQuantity,
+                            formattedTotalUsd = uiState.formattedTotalCartUsd,
+                            formattedTotalVes = uiState.formattedTotalCartVes,
+                            onOpenCart = onOpenQuickOrderModal
+                        )
+                    }
+
+                    KarsysBottomNavigationBar(
+                        activeTab = uiState.activeTab,
+                        ordersAttentionCount = uiState.ordersAttentionCount,
+                        onSelectTab = onSelectTab
                     )
                 }
-
-                KarsysBottomNavigationBar(
-                    activeTab = uiState.activeTab,
-                    ordersAttentionCount = uiState.ordersAttentionCount,
-                    onSelectTab = onSelectTab
-                )
             }
         }
     ) { innerPadding ->
@@ -258,10 +276,12 @@ fun KarsysClientScreenContent(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (uiState.activeTab) {
+            val activeTab = if (presentationMode) KarsysBottomTab.CATALOG else uiState.activeTab
+            when (activeTab) {
                 KarsysBottomTab.CATALOG -> {
                     CatalogTabList(
                         uiState = uiState,
+                        presentationMode = presentationMode,
                         onOpenVehiclePicker = onOpenVehiclePicker,
                         onClearVehicleFilter = onClearVehicleFilter,
                         onSaveQuickFilterVehicle = onSaveQuickFilterVehicle,
@@ -273,7 +293,9 @@ fun KarsysClientScreenContent(
                         onAddPartToCart = onAddPartToCart,
                         onUpdateCartItemQty = onUpdateCartItemQty,
                         onSelectVariantPromptOption = onSelectVariantPromptOption,
-                        onRequestQuote = onRequestQuote
+                        onRequestQuote = onRequestQuote,
+                        onClearAllFilters = onClearAllFilters,
+                        onOpenPartDetail = onOpenPartDetail
                     )
                 }
                 KarsysBottomTab.VEHICLES -> {
@@ -303,7 +325,7 @@ fun KarsysClientScreenContent(
                 }
             }
 
-            // Toast flotante superior idéntico al prototipo HTML
+            // Toast flotante superior
             AnimatedVisibility(
                 visible = uiState.toastMessage != null,
                 enter = fadeIn() + slideInVertically { -it / 2 },
@@ -330,7 +352,7 @@ fun KarsysClientScreenContent(
         }
     }
 
-    if (uiState.isSyncingOrders) {
+    if (!presentationMode && uiState.isSyncingOrders) {
         SyncOrdersDialogOverlay()
     }
 
@@ -342,72 +364,101 @@ fun KarsysClientScreenContent(
                 onDismiss = onCloseModal,
                 onApplyQuickFilter = onApplyQuickFilter,
                 onPickSavedVehicle = onSelectSavedVehicleFilter,
-                onResetFilter = onClearVehicleFilter
+                onResetFilter = onClearVehicleFilter,
+                allowSavedVehicles = !presentationMode
             )
+        }
+        is KarsysActiveModal.PartDetail -> {
+            val part = uiState.findPartById(modal.partId)
+            if (part != null) {
+                PartDetailModalSheet(
+                    part = part,
+                    bcvRate = uiState.currentBcvRate,
+                    isOffline = uiState.isOffline,
+                    compatibilityStatus = uiState.evaluatePartCompatibility(part),
+                    activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
+                    onSelectVehicle = onOpenVehiclePicker,
+                    onDismiss = onCloseModal
+                )
+            }
         }
         KarsysActiveModal.AddVehicle -> {
-            AddVehicleModalSheet(
-                variantError = uiState.addVehicleVariantError,
-                onClearVariantError = onClearAddVehicleVariantError,
-                onDismiss = onCloseModal,
-                onSaveVehicle = onSaveNewVehicle,
-                vehicleCatalog = uiState.vehicleCatalog
-            )
+            if (!presentationMode) {
+                AddVehicleModalSheet(
+                    variantError = uiState.addVehicleVariantError,
+                    onClearVariantError = onClearAddVehicleVariantError,
+                    onDismiss = onCloseModal,
+                    onSaveVehicle = onSaveNewVehicle,
+                    vehicleCatalog = uiState.vehicleCatalog
+                )
+            }
         }
         KarsysActiveModal.QuickOrder -> {
-            QuickOrderModalSheet(
-                uiState = uiState,
-                onDismiss = onCloseModal,
-                onUpdateItemQty = onUpdateCartItemQty,
-                onSelectDeliveryMode = onSelectDeliveryMode,
-                onSubmitOrder = onSubmitQuickOrder,
-                onDeliveryAddressChange = onDeliveryAddressChange
-            )
+            if (!presentationMode) {
+                QuickOrderModalSheet(
+                    uiState = uiState,
+                    onDismiss = onCloseModal,
+                    onUpdateItemQty = onUpdateCartItemQty,
+                    onSelectDeliveryMode = onSelectDeliveryMode,
+                    onSubmitOrder = onSubmitQuickOrder,
+                    onDeliveryAddressChange = onDeliveryAddressChange
+                )
+            }
         }
         is KarsysActiveModal.Auth -> {
-            AuthModalSheet(
-                modalState = modal,
-                isOffline = uiState.isOffline,
-                errorMessage = uiState.authErrorMessage,
-                onClearError = onClearAuthError,
-                onDismiss = onCloseModal,
-                onLogin = onLogin,
-                onRegister = onRegister,
-                onDemoSignIn = onDemoSignIn
-            )
+            if (!presentationMode) {
+                AuthModalSheet(
+                    modalState = modal,
+                    isOffline = uiState.isOffline,
+                    errorMessage = uiState.authErrorMessage,
+                    onClearError = onClearAuthError,
+                    onDismiss = onCloseModal,
+                    onLogin = onLogin,
+                    onRegister = onRegister,
+                    onDemoSignIn = onDemoSignIn
+                )
+            }
         }
         KarsysActiveModal.AccountProfile -> {
-            AccountProfileModalSheet(
-                uiState = uiState,
-                onDismiss = onCloseModal,
-                onSignOut = onSignOut
-            )
+            if (!presentationMode) {
+                AccountProfileModalSheet(
+                    uiState = uiState,
+                    onDismiss = onCloseModal,
+                    onSignOut = onSignOut
+                )
+            }
         }
         is KarsysActiveModal.Assistant -> {
-            AssistantModalSheet(
-                modalState = modal,
-                partsCatalog = uiState.partsCatalog,
-                bcvRate = uiState.currentBcvRate,
-                onDismiss = onCloseModal,
-                onFinishCapture = onFinishAssistantCapture,
-                onAddCandidate = onAddAssistantCandidate
-            )
+            if (!presentationMode) {
+                AssistantModalSheet(
+                    modalState = modal,
+                    partsCatalog = uiState.partsCatalog,
+                    bcvRate = uiState.currentBcvRate,
+                    onDismiss = onCloseModal,
+                    onFinishCapture = onFinishAssistantCapture,
+                    onAddCandidate = onAddAssistantCandidate
+                )
+            }
         }
         is KarsysActiveModal.CancelOrder -> {
-            CancelOrderModalSheet(
-                sequenceNumber = modal.sequenceNumber,
-                onDismiss = onCloseModal,
-                onConfirmCancel = onConfirmCancelOrder
-            )
+            if (!presentationMode) {
+                CancelOrderModalSheet(
+                    sequenceNumber = modal.sequenceNumber,
+                    onDismiss = onCloseModal,
+                    onConfirmCancel = onConfirmCancelOrder
+                )
+            }
         }
         KarsysActiveModal.ServerConfig -> {
-            ServerConfigModalSheet(
-                currentUrl = uiState.serverBaseUrl,
-                isChecking = uiState.isCheckingServer,
-                serverReachable = uiState.serverReachable,
-                onDismiss = onCloseModal,
-                onSaveAndTest = onSaveServerConfig
-            )
+            if (!presentationMode) {
+                ServerConfigModalSheet(
+                    currentUrl = uiState.serverBaseUrl,
+                    isChecking = uiState.isCheckingServer,
+                    serverReachable = uiState.serverReachable,
+                    onDismiss = onCloseModal,
+                    onSaveAndTest = onSaveServerConfig
+                )
+            }
         }
     }
 }
@@ -415,6 +466,7 @@ fun KarsysClientScreenContent(
 @Composable
 private fun CatalogTabList(
     uiState: KarsysClientUiState,
+    presentationMode: Boolean,
     onOpenVehiclePicker: () -> Unit,
     onClearVehicleFilter: () -> Unit,
     onSaveQuickFilterVehicle: () -> Unit,
@@ -426,7 +478,9 @@ private fun CatalogTabList(
     onAddPartToCart: (String) -> Unit,
     onUpdateCartItemQty: (index: Int, delta: Int) -> Unit,
     onSelectVariantPromptOption: (VariantPromptOption) -> Unit,
-    onRequestQuote: (String) -> Unit
+    onRequestQuote: (String) -> Unit,
+    onClearAllFilters: () -> Unit,
+    onOpenPartDetail: (String) -> Unit
 ) {
     val displayedParts = uiState.filteredCatalogParts
 
@@ -442,7 +496,8 @@ private fun CatalogTabList(
                 isAuthenticated = !uiState.isGuest,
                 onOpenPicker = onOpenVehiclePicker,
                 onClearFilter = onClearVehicleFilter,
-                onSaveQuickFilter = onSaveQuickFilterVehicle
+                onSaveQuickFilter = onSaveQuickFilterVehicle,
+                presentationMode = presentationMode
             )
         }
 
@@ -452,7 +507,8 @@ private fun CatalogTabList(
                 isOffline = uiState.isOffline,
                 onSearchQueryChange = onSearchQueryChange,
                 onClearSearch = onClearSearch,
-                onOpenAssistant = onOpenAssistant
+                onOpenAssistant = onOpenAssistant,
+                showAssistantControls = !presentationMode
             )
         }
 
@@ -483,17 +539,44 @@ private fun CatalogTabList(
                     text = uiState.catalogSectionHeading,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = KarsysBlack
+                    color = KarsysBlack,
+                    modifier = Modifier.weight(1f)
                 )
-                val countLabel = "${displayedParts.size} ${if (displayedParts.size == 1) "producto" else "productos"}"
-                SectionCountPill(text = countLabel)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val hasFilters = uiState.hasAnyActiveFilter
+                    Surface(
+                        onClick = onClearAllFilters,
+                        enabled = hasFilters,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (hasFilters) KarsysSurfaceSecondarySoft else KarsysWhite,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (hasFilters) KarsysBorderSecondary else KarsysBorderDefault
+                        )
+                    ) {
+                        Text(
+                            text = "Limpiar todo",
+                            color = if (hasFilters) KarsysBurgundy else KarsysTextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    val countLabel = "${displayedParts.size} ${if (displayedParts.size == 1) "producto" else "productos"}"
+                    SectionCountPill(text = countLabel)
+                }
             }
         }
 
         if (displayedParts.isEmpty()) {
             item {
                 DashedEmptyStateCard(
-                    message = "No encontramos repuestos con esos filtros.\nPrueba otra categoría o pulsa Quitar filtro."
+                    message = "No encontramos repuestos con los filtros seleccionados.\nReinicia la búsqueda, el vehículo o la categoría para empezar de nuevo.",
+                    actionLabel = "Limpiar todo",
+                    onActionClick = onClearAllFilters
                 )
             }
         } else {
@@ -503,6 +586,7 @@ private fun CatalogTabList(
                     it.partId == part.id && it.variantLabel == confirmedVariant
                 }
                 val inCartQty = if (cartIndex >= 0) uiState.cartItems[cartIndex].quantity else 0
+                val compatibilityStatus = uiState.evaluatePartCompatibility(part)
 
                 PartCatalogCard(
                     part = part,
@@ -516,7 +600,11 @@ private fun CatalogTabList(
                     onIncrementCart = { idx -> onUpdateCartItemQty(idx, 1) },
                     onDecrementCart = { idx -> onUpdateCartItemQty(idx, -1) },
                     vehicleCatalog = uiState.vehicleCatalog,
-                    onRequestQuote = { onRequestQuote(part.id) }
+                    onRequestQuote = { onRequestQuote(part.id) },
+                    compatibilityStatus = compatibilityStatus,
+                    activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
+                    showCartActions = !presentationMode,
+                    onOpenDetail = { onOpenPartDetail(part.id) }
                 )
             }
         }

@@ -11,6 +11,7 @@ import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -479,5 +480,175 @@ class KarsysRemoteDataSourceTest {
         if (envName == "remote") {
             assertEquals("https://promo70api.amoreno.online", BuildConfig.API_BASE_URL)
         }
+    }
+
+    @Test
+    fun fetchVehicleSpecs_queriesCarBrandsCarModelsAndCars_andFiltersVariantsByYear() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "data": {
+                        "carBrands": [{ "id": "6", "name": "Toyota" }],
+                        "carModels": [{ "id": "6", "name": "Corolla", "carBrandId": "6", "carBrand": { "id": "6", "name": "Toyota" } }],
+                        "cars": [
+                          {
+                            "id": "13",
+                            "carModelId": "6",
+                            "yearFrom": 2003,
+                            "yearTo": 2008,
+                            "transmission": "Sincrónico",
+                            "versionTrim": "XLi",
+                            "engine": { "id": "11", "code": "1ZZ-FE", "displacementL": "1.8" },
+                            "carModel": { "id": "6", "name": "Corolla", "carBrand": { "id": "6", "name": "Toyota" } }
+                          },
+                          {
+                            "id": "15",
+                            "carModelId": "6",
+                            "yearFrom": 2009,
+                            "yearTo": 2014,
+                            "transmission": "Sincrónico",
+                            "versionTrim": "XLi",
+                            "engine": { "id": "12", "code": "2ZR-FE", "displacementL": "1.8" },
+                            "carModel": { "id": "6", "name": "Corolla", "carBrand": { "id": "6", "name": "Toyota" } }
+                          }
+                        ]
+                      }
+                    }
+                """.trimIndent()
+            )
+        )
+
+        val specs = dataSource.fetchVehicleSpecs(baseUrl)
+        assertEquals(1, specs.size)
+        val corolla = specs.first()
+        assertEquals("6", corolla.brandId)
+        assertEquals("6", corolla.modelId)
+        assertEquals(1, corolla.variantsForYear(2006).size)
+        assertEquals("13", corolla.variantsForYear(2006).first().carId)
+        assertEquals("11", corolla.variantsForYear(2006).first().engineId)
+        assertEquals("15", corolla.variantsForYear(2011).first().carId)
+        assertEquals("12", corolla.variantsForYear(2011).first().engineId)
+    }
+
+    @Test
+    fun fetchCatalogProducts_preservesInternalSkuAndSeparatesCarFromEngineCompatibilities() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "data": {
+                        "products": [
+                          {
+                            "id": "24",
+                            "publicId": "prod-24",
+                            "oemCode": "G54119",
+                            "internalSku": "SEED-012",
+                            "name": "Amortiguador delantero Gabriel Chevrolet Aveo",
+                            "manufacturerBrand": "Gabriel",
+                            "description": null,
+                            "fitmentType": "SPECIFIC",
+                            "priceUsd": "38",
+                            "qtyAvailable": "4",
+                            "qtyReserved": "0",
+                            "technicalSpecs": null,
+                            "category": { "id": "25", "name": "Amortiguadores", "slug": "suspension/amortiguadores", "sortOrder": 1, "parentId": "24", "determinantVariableName": "Posición" },
+                            "productAlternateCodes": [{ "alternateCode": "ALT-G54", "brandReference": "Gabriel", "technicalSource": null }],
+                            "productEquivalencesAsProduct": [],
+                            "productCompatibilities": [
+                              {
+                                "determinantVariableValue": "Delantero",
+                                "car": {
+                                  "id": "19",
+                                  "carModelId": "8",
+                                  "yearFrom": 2005,
+                                  "yearTo": 2015,
+                                  "transmission": "Sincrónico",
+                                  "versionTrim": "LS",
+                                  "engine": { "id": "15", "code": "F16D3", "displacementL": "1.6" },
+                                  "carModel": { "id": "8", "name": "Aveo", "carBrand": { "id": "7", "name": "Chevrolet" } }
+                                },
+                                "engine": null,
+                                "technicalSource": { "title": "Catálogo Gabriel", "version": "2026" }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                """.trimIndent()
+            )
+        )
+
+        val items = dataSource.fetchCatalogProducts(baseUrl)
+        assertEquals(1, items.size)
+        val part = items.first()
+        assertEquals("SEED-012", part.internalSku)
+        assertEquals(listOf("19"), part.compatibleCarIds)
+        // Compatibilidad por car específico NO debe filtrarse como compatibilidad genérica de motor
+        assertTrue(part.compatibleEngineIds.isEmpty())
+        assertTrue(part.compatibleApplications.first().contains("Sincrónico · LS"))
+        assertTrue(part.hasExplicitCompatibilityData)
+        assertNull(part.imageUrl)
+    }
+
+    @Test
+    fun normalizeValidImageUrl_acceptsHttpHttpsAndRejectsBlankOrInvalid() {
+        assertEquals(
+            "https://cdn.karsys.example/parts/hx3.jpg",
+            KarsysRemoteDataSource.normalizeValidImageUrl("  https://cdn.karsys.example/parts/hx3.jpg  ")
+        )
+        assertNull(KarsysRemoteDataSource.normalizeValidImageUrl(null))
+        assertNull(KarsysRemoteDataSource.normalizeValidImageUrl(""))
+        assertNull(KarsysRemoteDataSource.normalizeValidImageUrl("   "))
+        assertNull(KarsysRemoteDataSource.normalizeValidImageUrl("not-a-valid-url"))
+        assertNull(KarsysRemoteDataSource.normalizeValidImageUrl("ftp://cdn.karsys.example/img.png"))
+    }
+
+    @Test
+    fun fetchCatalogProducts_mapsValidImageUrlFromTechnicalSpecsWithoutPollutingSummary() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "data": {
+                        "products": [
+                          {
+                            "id": "10",
+                            "publicId": "prod-10",
+                            "oemCode": "HX3-15W40-1L",
+                            "internalSku": "SEED-001",
+                            "name": "Aceite mineral Shell Helix HX3 15W40 1L",
+                            "manufacturerBrand": "Shell",
+                            "description": null,
+                            "fitmentType": "UNIVERSAL",
+                            "priceUsd": "8.50",
+                            "qtyAvailable": "10",
+                            "qtyReserved": "0",
+                            "technicalSpecs": {
+                              "volumen": "1 L",
+                              "imageUrl": "https://cdn.karsys.example/parts/hx3.png"
+                            },
+                            "category": { "id": "3", "name": "Lubricantes", "slug": "lubricantes", "sortOrder": 1, "parentId": null, "determinantVariableName": null },
+                            "productAlternateCodes": [],
+                            "productEquivalencesAsProduct": [],
+                            "productCompatibilities": []
+                          }
+                        ]
+                      }
+                    }
+                """.trimIndent()
+            )
+        )
+
+        val items = dataSource.fetchCatalogProducts(baseUrl)
+        assertEquals(1, items.size)
+        val part = items.first()
+        assertEquals("https://cdn.karsys.example/parts/hx3.png", part.imageUrl)
+        assertEquals("volumen: 1 L", part.yearsLabel)
+        assertFalse(part.equivalence.contains("cdn.karsys.example"))
     }
 }
