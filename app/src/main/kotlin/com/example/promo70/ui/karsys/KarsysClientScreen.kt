@@ -378,7 +378,8 @@ fun KarsysClientScreenContent(
                     compatibilityStatus = uiState.evaluatePartCompatibility(part),
                     activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
                     onSelectVehicle = onOpenVehiclePicker,
-                    onDismiss = onCloseModal
+                    onDismiss = onCloseModal,
+                    showCartActions = !presentationMode
                 )
             }
         }
