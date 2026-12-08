@@ -59,8 +59,8 @@ android {
     applicationId = "com.example.promo70"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.0.2"
     buildConfigField("String", "REMOTE_API_BASE_URL", asBuildConfigString(remoteApiBaseUrl))
     buildConfigField("String", "DEMO_ACCOUNT_PASSWORD", asBuildConfigString(demoAccountPassword))
   }
@@ -104,6 +104,10 @@ android {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
   }
+}
+
+base {
+  archivesName.set("karsys-motriz-v${android.defaultConfig.versionName}")
 }
 
 kotlin {

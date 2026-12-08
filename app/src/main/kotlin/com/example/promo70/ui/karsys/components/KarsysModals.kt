@@ -95,6 +95,7 @@ import com.example.promo70.ui.theme.KarsysBurgundy
 import com.example.promo70.ui.theme.KarsysModalOverlay
 import com.example.promo70.ui.theme.KarsysSilverGray
 import com.example.promo70.ui.theme.KarsysSurfaceApp
+import com.example.promo70.ui.theme.KarsysSurfacePrimaryMid
 import com.example.promo70.ui.theme.KarsysSurfacePrimarySoft
 import com.example.promo70.ui.theme.KarsysSurfaceSecondarySoft
 import com.example.promo70.ui.theme.KarsysSurfaceSubtle
@@ -178,20 +179,22 @@ private fun KarsysSheetContainer(
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(KarsysSurfaceSubtle)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = KarsysSurfacePrimaryMid,
+                    border = BorderStroke(1.2.dp, KarsysBorderPrimary),
+                    shadowElevation = 2.dp
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Cerrar",
-                        tint = KarsysBlack,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar",
+                            tint = KarsysTurquoise,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             content()
@@ -2346,51 +2349,34 @@ fun PartDetailModalSheet(
 
         HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (part.quoteRequired) {
-                Column {
-                    Text(
-                        text = "Precio por cotizar",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysBlack
-                    )
-                    Text(
-                        text = "Monto sujeto a cotización vigente",
-                        fontSize = 11.5.sp,
-                        color = KarsysTextSecondary
-                    )
-                }
-            } else {
-                Column {
-                    Text(
-                        text = BimonetaryCalculator.formatUsd(part.priceUsd),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysBlack
-                    )
-                    Text(
-                        text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = KarsysTextSecondary
-                    )
-                }
-            }
-
-            Button(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = KarsysTurquoise,
-                    contentColor = KarsysWhite
+        if (part.quoteRequired) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Precio por cotizar",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
                 )
-            ) {
-                Text(text = "Cerrar", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Monto sujeto a cotización vigente",
+                    fontSize = 11.5.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysTextSecondary
+                )
             }
         }
     }
