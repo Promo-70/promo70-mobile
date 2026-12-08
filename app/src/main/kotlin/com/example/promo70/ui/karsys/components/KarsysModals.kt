@@ -91,22 +91,108 @@ import com.example.promo70.ui.theme.KarsysBorderDefault
 import com.example.promo70.ui.theme.KarsysBorderHairline
 import com.example.promo70.ui.theme.KarsysBorderPrimary
 import com.example.promo70.ui.theme.KarsysBorderSecondary
-import com.example.promo70.ui.theme.KarsysBorderStrong
 import com.example.promo70.ui.theme.KarsysBurgundy
 import com.example.promo70.ui.theme.KarsysModalOverlay
 import com.example.promo70.ui.theme.KarsysSilverGray
 import com.example.promo70.ui.theme.KarsysSurfaceApp
-                    modifier = Modifier.size(34.dp),
+import com.example.promo70.ui.theme.KarsysSurfacePrimaryMid
+import com.example.promo70.ui.theme.KarsysSurfacePrimarySoft
+import com.example.promo70.ui.theme.KarsysSurfaceSecondarySoft
+import com.example.promo70.ui.theme.KarsysSurfaceSubtle
+import com.example.promo70.ui.theme.KarsysTextMuted
+import com.example.promo70.ui.theme.KarsysTextSecondary
+import com.example.promo70.ui.theme.KarsysTurquoise
+import com.example.promo70.ui.theme.KarsysWhite
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Superposición modal de sincronización de pedidos e inventario al reconectar.
+ */
+@Composable
+fun SyncOrdersDialogOverlay() {
+    Dialog(onDismissRequest = {}) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = KarsysWhite,
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = KarsysTurquoise,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+                Text(
+                    text = "Sincronizando pedidos...",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "Verificando disponibilidad en inventario y tasa BCV vigente.",
+                    fontSize = 12.5.sp,
+                    color = KarsysTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun KarsysSheetContainer(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = KarsysWhite,
+        scrimColor = KarsysModalOverlay,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Surface(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp),
                     shape = CircleShape,
-                    color = KarsysSurfaceControl,
-                    border = BorderStroke(1.dp, KarsysBorderStrong)
+                    color = KarsysSurfacePrimaryMid,
+                    border = BorderStroke(1.2.dp, KarsysBorderPrimary),
+                    shadowElevation = 2.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cerrar",
-                            tint = KarsysBlack,
-                            modifier = Modifier.size(18.dp)
+                            tint = KarsysTurquoise,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -2055,8 +2141,7 @@ fun PartDetailModalSheet(
     compatibilityStatus: PartCompatibilityStatus,
     activeVehicleLabel: String?,
     onSelectVehicle: () -> Unit,
-    onDismiss: () -> Unit,
-    showCartActions: Boolean = false
+    onDismiss: () -> Unit
 ) {
     KarsysSheetContainer(
         title = "Detalle del repuesto",
@@ -2264,92 +2349,34 @@ fun PartDetailModalSheet(
 
         HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (part.quoteRequired) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Precio por cotizar",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysBlack
-                    )
-                    Text(
-                        text = "Monto sujeto a cotización vigente",
-                        fontSize = 11.5.sp,
-                        color = KarsysTextSecondary
-                    )
-                }
-            } else if (!showCartActions) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "PRECIO PÚBLICO",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysTextMuted,
-                        letterSpacing = 0.5.sp
-                    )
-                    Text(
-                        text = BimonetaryCalculator.formatUsd(part.priceUsd),
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysBlack
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = KarsysBlack,
-                        textAlign = TextAlign.End
-                    )
-                    Text(
-                        text = "Tasa BCV vigente",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = KarsysTextSecondary,
-                        textAlign = TextAlign.End
-                    )
-                }
-            } else {
-                Column {
-                    Text(
-                        text = BimonetaryCalculator.formatUsd(part.priceUsd),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = KarsysBlack
-                    )
-                    Text(
-                        text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = KarsysTextSecondary
-                    )
-                }
+        if (part.quoteRequired) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Precio por cotizar",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "Monto sujeto a cotización vigente",
+                    fontSize = 11.5.sp,
+                    color = KarsysTextSecondary
+                )
             }
-
-            if (showCartActions) {
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KarsysTurquoise,
-                        contentColor = KarsysWhite
-                    )
-                ) {
-                    Text(text = "Cerrar", fontWeight = FontWeight.Bold)
-                }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = KarsysBlack
+                )
+                Text(
+                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysTextSecondary
+                )
             }
         }
     }
