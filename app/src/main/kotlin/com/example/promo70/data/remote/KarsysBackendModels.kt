@@ -253,10 +253,16 @@ data class ProductAlternateCodeDto(
 )
 
 @Serializable
+data class ProductManufacturerDto(
+    val id: ScalarString? = null,
+    val name: String = ""
+)
+
+@Serializable
 data class EquivalentProductRefDto(
     val id: ScalarString? = null,
     val oemCode: String,
-    val manufacturerBrand: String = "",
+    val manufacturer: ProductManufacturerDto? = null,
     val name: String
 )
 
@@ -281,7 +287,7 @@ data class ProductDto(
     val oemCode: String,
     val internalSku: String,
     val name: String,
-    val manufacturerBrand: String,
+    val manufacturer: ProductManufacturerDto? = null,
     val description: String? = null,
     val fitmentType: String,
     val priceUsd: ScalarString,

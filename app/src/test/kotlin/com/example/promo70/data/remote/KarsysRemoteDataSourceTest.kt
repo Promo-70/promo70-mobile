@@ -547,7 +547,7 @@ class KarsysRemoteDataSourceTest {
                             "oemCode": "G54119",
                             "internalSku": "SEED-012",
                             "name": "Amortiguador delantero Gabriel Chevrolet Aveo",
-                            "manufacturerBrand": "Gabriel",
+                            "manufacturer": { "id": "4", "name": "Gabriel" },
                             "description": null,
                             "fitmentType": "SPECIFIC",
                             "priceUsd": "38",
@@ -556,7 +556,17 @@ class KarsysRemoteDataSourceTest {
                             "technicalSpecs": null,
                             "category": { "id": "25", "name": "Amortiguadores", "slug": "suspension/amortiguadores", "sortOrder": 1, "parentId": "24", "determinantVariableName": "Posición" },
                             "productAlternateCodes": [{ "alternateCode": "ALT-G54", "brandReference": "Gabriel", "technicalSource": null }],
-                            "productEquivalencesAsProduct": [],
+                            "productEquivalencesAsProduct": [
+                              {
+                                "equivalentProduct": {
+                                  "id": "29",
+                                  "oemCode": "M-72295",
+                                  "manufacturer": { "id": "8", "name": "Monroe" },
+                                  "name": "Amortiguador equivalente Monroe"
+                                },
+                                "technicalSource": null
+                              }
+                            ],
                             "productCompatibilities": [
                               {
                                 "determinantVariableValue": "Delantero",
@@ -586,12 +596,18 @@ class KarsysRemoteDataSourceTest {
         assertEquals(1, items.size)
         val part = items.first()
         assertEquals("SEED-012", part.internalSku)
+        assertEquals("Gabriel", part.manufacturerBrand)
+        assertEquals("Monroe M-72295", part.equivalence)
         assertEquals(listOf("19"), part.compatibleCarIds)
         // Compatibilidad por car específico NO debe filtrarse como compatibilidad genérica de motor
         assertTrue(part.compatibleEngineIds.isEmpty())
         assertTrue(part.compatibleApplications.first().contains("Sincrónico · LS"))
         assertTrue(part.hasExplicitCompatibilityData)
         assertNull(part.imageUrl)
+
+        val requestBody = server.takeRequest().body?.utf8().orEmpty()
+        assertTrue(requestBody.contains("manufacturer {"))
+        assertFalse(requestBody.contains("manufacturerBrand"))
     }
 
     @Test
@@ -622,7 +638,7 @@ class KarsysRemoteDataSourceTest {
                             "oemCode": "HX3-15W40-1L",
                             "internalSku": "SEED-001",
                             "name": "Aceite mineral Shell Helix HX3 15W40 1L",
-                            "manufacturerBrand": "Shell",
+                            "manufacturer": { "id": "1", "name": "Shell" },
                             "description": null,
                             "fitmentType": "UNIVERSAL",
                             "priceUsd": "8.50",
@@ -647,8 +663,51 @@ class KarsysRemoteDataSourceTest {
         val items = dataSource.fetchCatalogProducts(baseUrl)
         assertEquals(1, items.size)
         val part = items.first()
+        assertEquals("Shell", part.manufacturerBrand)
+        assertEquals("Shell", part.brand)
         assertEquals("https://cdn.karsys.example/parts/hx3.png", part.imageUrl)
         assertEquals("volumen: 1 L", part.yearsLabel)
         assertFalse(part.equivalence.contains("cdn.karsys.example"))
+    }
+
+    @Test
+    fun fetchCatalogProducts_handlesNullManufacturerGracefully() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "data": {
+                        "products": [
+                          {
+                            "id": "11",
+                            "publicId": "prod-11",
+                            "oemCode": "OEM-NULL-MFR",
+                            "internalSku": "SEED-099",
+                            "name": "Correa de tiempo genérica",
+                            "manufacturer": null,
+                            "description": null,
+                            "fitmentType": "SPECIFIC",
+                            "priceUsd": "15.00",
+                            "qtyAvailable": "2",
+                            "qtyReserved": "0",
+                            "technicalSpecs": null,
+                            "category": { "id": "2", "name": "Motor", "slug": "motor", "sortOrder": 1, "parentId": null, "determinantVariableName": null },
+                            "productAlternateCodes": [],
+                            "productEquivalencesAsProduct": [],
+                            "productCompatibilities": []
+                          }
+                        ]
+                      }
+                    }
+                """.trimIndent()
+            )
+        )
+
+        val items = dataSource.fetchCatalogProducts(baseUrl)
+        assertEquals(1, items.size)
+        val part = items.first()
+        assertEquals("", part.manufacturerBrand)
+        assertEquals("Repuesto automotriz", part.equivalence)
     }
 }
