@@ -19,6 +19,7 @@ val KarsysBlack = Color(0xFF0A0A0A)
 val KarsysSurfaceBackdrop: Color = lerp(KarsysWhite, KarsysSilverGray, 0.16f)
 val KarsysSurfaceApp: Color = lerp(KarsysWhite, KarsysSilverGray, 0.08f)
 val KarsysSurfaceSubtle: Color = lerp(KarsysWhite, KarsysSilverGray, 0.12f)
+val KarsysSurfaceControl: Color = lerp(KarsysWhite, KarsysSilverGray, 0.26f)
 val KarsysSurfaceElevated: Color = KarsysWhite
 
 val KarsysSurfacePrimarySoft: Color = lerp(KarsysWhite, KarsysTurquoise, 0.09f)
