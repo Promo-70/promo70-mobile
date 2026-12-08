@@ -772,8 +772,10 @@ class KarsysRemoteDataSource(
         val compatCars = dto.productCompatibilities.mapNotNull { it.car }
         val compatEngines = dto.productCompatibilities.mapNotNull { it.engine }
 
+        val manufacturerName = dto.manufacturer?.name?.trim().orEmpty()
+
         val firstBrand = compatCars.firstOrNull()?.carModel?.carBrand?.name
-            ?: dto.manufacturerBrand
+            ?: manufacturerName
         val firstModel = compatCars.firstOrNull()?.carModel?.name
             ?: if (isUniversal) "Universal" else dto.category.name
 
@@ -789,10 +791,15 @@ class KarsysRemoteDataSource(
         }.ifBlank { dto.internalSku }
 
         val equiv = dto.productEquivalencesAsProduct.joinToString(", ") { eq ->
-            "${eq.equivalentProduct.manufacturerBrand} ${eq.equivalentProduct.oemCode}".trim()
+            "${eq.equivalentProduct.manufacturer?.name?.trim().orEmpty()} ${eq.equivalentProduct.oemCode}".trim()
         }.ifBlank {
-            if (isUniversal) formatTechnicalSpecsSummary(dto.technicalSpecs).ifBlank { "Aplicación universal" }
-            else "Repuesto ${dto.manufacturerBrand}"
+            if (isUniversal) {
+                formatTechnicalSpecsSummary(dto.technicalSpecs).ifBlank { "Aplicación universal" }
+            } else if (manufacturerName.isNotBlank()) {
+                "Repuesto $manufacturerName"
+            } else {
+                "Repuesto automotriz"
+            }
         }
 
         val sources = buildList {
@@ -861,7 +868,7 @@ class KarsysRemoteDataSource(
             priceUsd = priceDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
             isAvailable = isAvailable,
             backendId = dto.id,
-            manufacturerBrand = dto.manufacturerBrand,
+            manufacturerBrand = manufacturerName,
             categorySlug = dto.category.slug,
             determinantVariableName = determinantVar,
             determinantOptions = determinantOpts,
@@ -1270,7 +1277,10 @@ class KarsysRemoteDataSource(
                 oemCode
                 internalSku
                 name
-                manufacturerBrand
+                manufacturer {
+                  id
+                  name
+                }
                 description
                 fitmentType
                 priceUsd
@@ -1297,7 +1307,10 @@ class KarsysRemoteDataSource(
                   equivalentProduct {
                     id
                     oemCode
-                    manufacturerBrand
+                    manufacturer {
+                      id
+                      name
+                    }
                     name
                   }
                   technicalSource {
