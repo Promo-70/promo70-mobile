@@ -1,5 +1,6 @@
 package com.example.promo70.model
 
+import com.example.promo70.domain.PermissionSet
 import kotlinx.serialization.Serializable
 
 /**
@@ -18,4 +19,15 @@ data class RegistrationOutcome(
 data class PendingPartnerDetails(
     val email: String,
     val taxId: String
+)
+
+/**
+ * Perfil del cliente junto con sus permisos y la fecha de la última carga desde el backend.
+ * [fromCache] indica que se sirvió la copia local porque no hubo conexión.
+ */
+data class ProfileSnapshot(
+    val profile: CustomerProfile,
+    val permissions: PermissionSet,
+    val updatedAtEpochMillis: Long,
+    val fromCache: Boolean
 )

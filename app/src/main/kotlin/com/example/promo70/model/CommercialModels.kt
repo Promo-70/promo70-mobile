@@ -24,7 +24,10 @@ data class CustomerProfile(
     val demoKey: String? = null,
     val partnerId: String? = null,
     val userNumericId: String? = null,
-    val username: String? = null
+    val username: String? = null,
+    val contactEmail: String = "",
+    val phone: String = "",
+    val address: String = ""
 )
 
 /**

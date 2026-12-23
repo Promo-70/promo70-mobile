@@ -13,6 +13,11 @@ import com.example.promo70.data.remote.ProductCategoryDto
 import com.example.promo70.data.remote.RemoteVehicleSearchOutcome
 import com.example.promo70.data.remote.auth.AuthPayloadDto
 import com.example.promo70.data.remote.auth.KarsysAuthApi
+import com.example.promo70.data.remote.auth.MeDto
+import com.example.promo70.data.remote.profile.KarsysProfileApi
+import com.example.promo70.data.remote.profile.MyPartnerDto
+import com.example.promo70.data.remote.profile.MyPartnerUpdate
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantInputMode
@@ -21,6 +26,7 @@ import com.example.promo70.model.AuthSession
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.PendingPartnerDetails
+import com.example.promo70.model.ProfileSnapshot
 import com.example.promo70.model.RegistrationOutcome
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
@@ -43,6 +49,16 @@ data class PersistedCustomerWorkspace(
     val vehicles: List<SavedVehicle> = emptyList(),
     val repeatHistory: List<RepeatPurchaseRecord> = emptyList(),
     val orders: List<SalesOrder> = emptyList()
+)
+
+/**
+ * Copia local del perfil y los permisos, con la fecha de la última carga remota.
+ */
+@Serializable
+internal data class CachedProfile(
+    val profile: CustomerProfile,
+    val permissions: PermissionSet,
+    val updatedAtEpochMillis: Long
 )
 
 data class BackendBootstrapData(
@@ -116,6 +132,15 @@ interface KarsysClientRepository {
 
     /** Cierra todas las sesiones del usuario en todos sus dispositivos. */
     suspend fun signOutEverywhere(): Result<Unit>
+
+    /**
+     * Carga `me`, `myPartner` y `myPermissions`. Sin conexión devuelve la caché con
+     * [ProfileSnapshot.fromCache] o el error si no hay copia local.
+     */
+    suspend fun loadProfile(): Result<ProfileSnapshot>
+
+    /** Actualiza la ficha de partner y vuelve a cargar el perfil. */
+    suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot>
 }
 
 /**
@@ -168,6 +193,7 @@ class DefaultKarsysClientRepository(
     private val remoteDataSource: KarsysRemoteDataSource? = null,
     private val authApi: KarsysAuthApi? = null,
     tokenProvider: SessionTokenProvider? = null,
+    private val profileApi: KarsysProfileApi? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
@@ -181,6 +207,7 @@ class DefaultKarsysClientRepository(
 
     private val inMemoryWorkspaces = mutableMapOf<String, PersistedCustomerWorkspace>()
     private val inMemoryPendingPartners = mutableMapOf<String, PendingPartnerDetails>()
+    private val inMemoryProfiles = mutableMapOf<String, CachedProfile>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
     private var cachedBcvRate: BcvRateContext? = null
 
@@ -339,8 +366,9 @@ class DefaultKarsysClientRepository(
                 auth.login(getServerBaseUrl(), seed.profile.email.lowercase(), BuildConfig.DEMO_ACCOUNT_PASSWORD)
             }.getOrNull()
             if (payload != null) {
-                val profile = payloadToProfile(payload, demoKey = demoKey)
+                var profile = payloadToProfile(payload, demoKey = demoKey)
                 saveRemoteSession(profile, payload)
+                profile = profileFromBackend() ?: profile
                 val workspace = loadRemoteWorkspace(profile)
                 persistWorkspace(profile.publicId, workspace)
                 return profile to workspace
@@ -365,8 +393,9 @@ class DefaultKarsysClientRepository(
         val auth = authApi
         if (auth != null) {
             val payload = auth.login(getServerBaseUrl(), emailOrPhone, password)
-            val profile = payloadToProfile(payload)
+            var profile = payloadToProfile(payload)
             saveRemoteSession(profile, payload)
+            profile = profileFromBackend() ?: profile
             val workspace = loadRemoteWorkspace(profile)
             persistWorkspace(profile.publicId, workspace)
             return profile to workspace
@@ -447,7 +476,7 @@ class DefaultKarsysClientRepository(
             AccountType.entries.firstOrNull { it.name == raw }
         } ?: AccountType.PARTICULAR
 
-        val profile = CustomerProfile(
+        var profile = CustomerProfile(
             publicId = session.userId,
             name = session.customerName ?: "Cliente Karsys",
             accountType = accountType,
@@ -458,6 +487,12 @@ class DefaultKarsysClientRepository(
             userNumericId = session.userNumericId,
             username = session.username
         )
+
+        if (session.hasRemoteTokens && profileApi != null) {
+            profile = profileFromBackend() ?: profile
+            val current = sessionRepository.sessionFlow.first()
+            if (!current.isAuthenticated || current.userId != session.userId) return null
+        }
 
         if (session.hasRemoteTokens && remoteDataSource != null) {
             val workspace = runCatching { loadRemoteWorkspace(profile) }.getOrNull()
@@ -526,6 +561,153 @@ class DefaultKarsysClientRepository(
             sessionRepository.clearSession()
         }
         return result.map { }
+    }
+
+    override suspend fun loadProfile(): Result<ProfileSnapshot> {
+        val api = profileApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        if (!session.isAuthenticated || userId.isNullOrBlank() || !session.hasRemoteTokens) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+
+        return try {
+            val snapshot = withSession { token ->
+                val accessToken = token ?: error("Sin sesión remota.")
+                fetchAndCacheProfile(api, accessToken, userId, session.demoProfileKey)
+            }
+            Result.success(snapshot)
+        } catch (network: KarsysNetworkException) {
+            val cached = readCachedProfile(userId)
+            if (cached != null) {
+                Result.success(
+                    ProfileSnapshot(
+                        profile = cached.profile,
+                        permissions = cached.permissions,
+                        updatedAtEpochMillis = cached.updatedAtEpochMillis,
+                        fromCache = true
+                    )
+                )
+            } else {
+                Result.failure(network)
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot> {
+        val api = profileApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return try {
+            withSession { token ->
+                api.updateMyPartner(getServerBaseUrl(), token ?: error("Sin sesión remota."), update)
+            }
+            loadProfile()
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    /** Perfil del backend, o null si la carga falló y no hay caché. */
+    private suspend fun profileFromBackend(): CustomerProfile? =
+        if (profileApi == null) null else loadProfile().getOrNull()?.profile
+
+    private suspend fun fetchAndCacheProfile(
+        api: KarsysProfileApi,
+        accessToken: String,
+        userId: String,
+        demoKey: String?
+    ): ProfileSnapshot {
+        val baseUrl = getServerBaseUrl()
+        val me = api.me(baseUrl, accessToken)
+        var partner = api.myPartner(baseUrl, accessToken)
+        partner = applyPendingTaxId(api, baseUrl, accessToken, me, partner)
+        val permissions = PermissionSet(api.myPermissions(baseUrl, accessToken).toSet())
+        val profile = mapPartnerProfile(me, partner, demoKey)
+        val updatedAt = nowMillis()
+        writeCachedProfile(userId, CachedProfile(profile, permissions, updatedAt))
+        rememberProfile(profile)
+        return ProfileSnapshot(profile, permissions, updatedAt, fromCache = false)
+    }
+
+    /**
+     * En el primer inicio de sesión aplica el RIF guardado en el registro, solo si la ficha
+     * todavía no tiene uno. Si el partner ya tiene RIF, se descarta la clave pendiente.
+     */
+    private suspend fun applyPendingTaxId(
+        api: KarsysProfileApi,
+        baseUrl: String,
+        accessToken: String,
+        me: MeDto,
+        partner: MyPartnerDto?
+    ): MyPartnerDto? {
+        val pending = readPendingPartnerDetails(me.email) ?: return partner
+        if (partner == null) return partner
+        if (!partner.taxId.isNullOrBlank()) {
+            clearPendingPartnerDetails(me.email)
+            return partner
+        }
+        val updated = api.updateMyPartner(baseUrl, accessToken, MyPartnerUpdate(taxId = pending.taxId))
+        clearPendingPartnerDetails(me.email)
+        return updated
+    }
+
+    private fun mapPartnerProfile(
+        me: MeDto,
+        partner: MyPartnerDto?,
+        demoKey: String?
+    ): CustomerProfile {
+        val accountType = when (partner?.customerCategory) {
+            "WORKSHOP_MECHANIC", "FLEET" -> AccountType.WORKSHOP
+            else -> AccountType.PARTICULAR
+        }
+        return CustomerProfile(
+            publicId = me.id,
+            name = partner?.name?.takeIf { it.isNotBlank() } ?: me.fullName,
+            accountType = accountType,
+            documentId = partner?.taxId.orEmpty(),
+            email = me.email,
+            demoKey = demoKey,
+            partnerId = partner?.id ?: me.partnerId,
+            username = me.username,
+            contactEmail = partner?.email.orEmpty(),
+            phone = partner?.phone.orEmpty(),
+            address = partner?.address.orEmpty()
+        )
+    }
+
+    private suspend fun rememberProfile(profile: CustomerProfile) {
+        val current = sessionRepository.sessionFlow.first()
+        if (!current.isAuthenticated || current.userId != profile.publicId) return
+        sessionRepository.saveSession(
+            current.copy(
+                customerName = profile.name,
+                accountType = profile.accountType.name,
+                documentId = profile.documentId,
+                email = profile.email,
+                partnerId = profile.partnerId,
+                username = profile.username
+            )
+        )
+    }
+
+    private suspend fun readCachedProfile(userId: String): CachedProfile? {
+        inMemoryProfiles[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[profileCacheKey(userId)] ?: return null
+        return runCatching { json.decodeFromString(CachedProfile.serializer(), raw) }.getOrNull()?.also {
+            inMemoryProfiles[userId] = it
+        }
+    }
+
+    private suspend fun writeCachedProfile(userId: String, cached: CachedProfile) {
+        inMemoryProfiles[userId] = cached
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[profileCacheKey(userId)] = json.encodeToString(CachedProfile.serializer(), cached)
+        }
     }
 
     /**
@@ -653,6 +835,9 @@ class DefaultKarsysClientRepository(
 
         internal fun pendingPartnerKey(email: String) =
             stringPreferencesKey("karsys_pending_partner_${email.trim().lowercase()}")
+
+        internal fun profileCacheKey(userId: String) =
+            stringPreferencesKey("karsys_profile_$userId")
 
         internal fun deriveValidUsername(
             explicitUsername: String,

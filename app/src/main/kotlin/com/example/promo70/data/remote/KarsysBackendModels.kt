@@ -36,44 +36,6 @@ object FlexibleStringSerializer : KSerializer<String> {
 typealias ScalarString = @Serializable(with = FlexibleStringSerializer::class) String
 
 // =========================================================================
-// Auth & User / Partner
-// =========================================================================
-
-@Serializable
-data class PartnerDto(
-    val id: ScalarString,
-    val publicId: String,
-    val name: String,
-    val taxId: String,
-    val customerCategory: String? = null,
-    val email: String? = null,
-    val phone: String? = null
-)
-
-@Serializable
-data class UserRecordDto(
-    val id: ScalarString,
-    val publicId: String,
-    val username: String,
-    val email: String,
-    val fullName: String,
-    val partnerId: ScalarString? = null,
-    val partner: PartnerDto? = null
-)
-
-@Serializable
-data class UsersQueryData(val users: List<UserRecordDto> = emptyList())
-
-@Serializable
-data class PartnersQueryData(val partners: List<PartnerDto> = emptyList())
-
-@Serializable
-data class CreatePartnerData(val createPartner: PartnerDto)
-
-@Serializable
-data class UpdateUserData(val updateUser: UserRecordDto)
-
-// =========================================================================
 // Currency & Rate
 // =========================================================================
 
