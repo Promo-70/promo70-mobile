@@ -1,6 +1,8 @@
 package com.example.promo70.ui.karsys
 
 import com.example.promo70.BuildConfig
+import com.example.promo70.data.remote.catalog.ProductPriceDto
+import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.PermissionSet
@@ -94,6 +96,26 @@ data class BackendCategoryRef(
     val determinantVariableName: String? = null
 )
 
+/** Selector en cascada marca → modelo → año contra las queries públicas. */
+data class VehicleSelectorState(
+    val brands: List<VehicleOptionDto> = emptyList(),
+    val models: List<VehicleOptionDto> = emptyList(),
+    val years: List<Int> = emptyList(),
+    val selectedBrand: VehicleOptionDto? = null,
+    val selectedModel: VehicleOptionDto? = null,
+    val selectedYear: Int? = null,
+    val isLoading: Boolean = false
+)
+
+/** Precio del cliente para el detalle abierto. */
+data class PartPriceState(
+    val partId: String,
+    val quantity: Int = 1,
+    val price: ProductPriceDto? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
 /**
  * Resultado de evaluación de compatibilidad de un repuesto frente al vehículo filtrado.
  */
@@ -158,7 +180,12 @@ data class KarsysClientUiState(
     val serverReachable: Boolean? = null,
     val lastSyncedAtLabel: String? = null,
     val activeTab: KarsysBottomTab = KarsysBottomTab.CATALOG,
-    val currentBcvRate: String = BimonetaryCalculator.RATE_BCV_BASE,
+    val currentBcvRate: String? = BimonetaryCalculator.RATE_BCV_BASE,
+    val rateEffectiveDateLabel: String? = null,
+    val rateFromCache: Boolean = false,
+    val catalogAvailable: Boolean = true,
+    val vehicleSelector: VehicleSelectorState = VehicleSelectorState(),
+    val partPrice: PartPriceState? = null,
     val customer: CustomerProfile? = null,
     val savedVehicles: List<SavedVehicle> = emptyList(),
     val repeatHistory: List<RepeatPurchaseRecord> = emptyList(),
@@ -330,8 +357,8 @@ data class KarsysClientUiState(
     val formattedTotalCartUsd: String
         get() = BimonetaryCalculator.formatUsd(totalCartUsd)
 
-    val formattedTotalCartVes: String
-        get() = BimonetaryCalculator.formatVes(totalCartUsd, currentBcvRate, 1)
+    val formattedTotalCartVes: String?
+        get() = currentBcvRate?.let { BimonetaryCalculator.formatVes(totalCartUsd, it, 1) }
 
     val ordersAttentionCount: Int
         get() = if (isGuest) {

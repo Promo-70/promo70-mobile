@@ -582,7 +582,7 @@ fun VariantPromptBanner(
 @Composable
 fun PartCatalogCard(
     part: PartItem,
-    bcvRate: String,
+    bcvRate: String?,
     isOffline: Boolean,
     confirmedVariant: String,
     cartEntryIndex: Int,
@@ -865,12 +865,14 @@ fun PartCatalogCard(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = KarsysBlack
                             )
-                            Text(
-                                text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = KarsysTextSecondary
-                            )
+                            if (bcvRate != null) {
+                                Text(
+                                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KarsysTextSecondary
+                                )
+                            }
                         }
 
                         if (!showCartActions) {

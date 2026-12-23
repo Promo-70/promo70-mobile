@@ -37,6 +37,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -87,6 +88,7 @@ import com.example.promo70.ui.karsys.AuthSheetTab
 import com.example.promo70.ui.karsys.KarsysActiveModal
 import com.example.promo70.ui.karsys.KarsysClientUiState
 import com.example.promo70.ui.karsys.PartCompatibilityStatus
+import com.example.promo70.ui.karsys.PartPriceState
 import com.example.promo70.ui.karsys.PendingAuthAction
 import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.theme.KarsysBlack
@@ -215,7 +217,11 @@ fun VehiclePickerModalSheet(
     onApplyQuickFilter: (brand: String, model: String, year: Int, variantValue: String) -> Unit,
     onPickSavedVehicle: (String) -> Unit,
     onResetFilter: () -> Unit,
-    allowSavedVehicles: Boolean = true
+    allowSavedVehicles: Boolean = true,
+    onSelectBrand: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectModel: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectYear: (Int) -> Unit = {},
+    onApplySelectedVehicle: () -> Unit = {}
 ) {
     val hasSaved = allowSavedVehicles && !uiState.isGuest && uiState.savedVehicles.isNotEmpty()
     var mode by remember(hasSaved, uiState.activeVehicleFilter) {
@@ -299,7 +305,47 @@ fun VehiclePickerModalSheet(
             )
         }
 
-        if (mode == "QUICK") {
+        if (mode == "QUICK" && uiState.vehicleSelector.brands.isNotEmpty()) {
+            val selector = uiState.vehicleSelector
+            Text(
+                text = "Selecciona marca, modelo y año. Si hay varias motorizaciones, elige una después.",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+            DropdownSelectorField(
+                label = "Marca",
+                selectedText = selector.selectedBrand?.name ?: "Elige marca",
+                options = selector.brands.map { it.name },
+                onSelect = { name -> selector.brands.firstOrNull { it.name == name }?.let(onSelectBrand) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            DropdownSelectorField(
+                label = "Modelo",
+                selectedText = selector.selectedModel?.name ?: "Elige modelo",
+                options = selector.models.map { it.name },
+                onSelect = { name -> selector.models.firstOrNull { it.name == name }?.let(onSelectModel) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            DropdownSelectorField(
+                label = "Año",
+                selectedText = selector.selectedYear?.toString() ?: "Elige año",
+                options = selector.years.map { it.toString() },
+                onSelect = { year -> year.toIntOrNull()?.let(onSelectYear) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = onApplySelectedVehicle,
+                enabled = selector.selectedBrand != null && selector.selectedModel != null && selector.selectedYear != null,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text("Aplicar filtro", fontWeight = FontWeight.Bold)
+            }
+        } else if (mode == "QUICK") {
             Text(
                 text = "Selecciona marca, modelo, año y variante para verificar compatibilidad exacta en el catálogo.",
                 fontSize = 12.sp,
@@ -734,12 +780,16 @@ fun QuickOrderModalSheet(
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                Text(
-                    text = "${uiState.formattedTotalCartVes} VES · BCV ${BimonetaryCalculator.formatBcvRate(uiState.currentBcvRate)}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KarsysTextSecondary
-                )
+                val vesTotal = uiState.formattedTotalCartVes
+                val rate = uiState.currentBcvRate
+                if (vesTotal != null && rate != null) {
+                    Text(
+                        text = "$vesTotal VES · BCV ${BimonetaryCalculator.formatBcvRate(rate)}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysTextSecondary
+                    )
+                }
             }
         }
 
@@ -1534,7 +1584,7 @@ private fun ProfileFormField(
 fun AssistantModalSheet(
     modalState: KarsysActiveModal.Assistant,
     partsCatalog: List<PartItem>,
-    bcvRate: String,
+    bcvRate: String?,
     onDismiss: () -> Unit,
     onFinishCapture: () -> Unit,
     onAddCandidate: (AssistantCandidate) -> Unit
@@ -1735,11 +1785,13 @@ fun AssistantModalSheet(
                                             fontWeight = FontWeight.ExtraBold,
                                             color = KarsysBlack
                                         )
-                                        Text(
-                                            text = "${BimonetaryCalculator.formatVes(candidate.priceUsd, bcvRate, 1)} VES",
-                                            fontSize = 11.sp,
-                                            color = KarsysTextSecondary
-                                        )
+                                        if (bcvRate != null) {
+                                            Text(
+                                                text = "${BimonetaryCalculator.formatVes(candidate.priceUsd, bcvRate, 1)} VES",
+                                                fontSize = 11.sp,
+                                                color = KarsysTextSecondary
+                                            )
+                                        }
                                     }
                                     Button(
                                         onClick = { onAddCandidate(candidate) },
@@ -2400,7 +2452,9 @@ fun ServerConfigModalSheet(
 @Composable
 fun PartDetailModalSheet(
     part: PartItem,
-    bcvRate: String,
+    bcvRate: String?,
+    partPrice: PartPriceState? = null,
+    onQuantityChange: (Int) -> Unit = {},
     isOffline: Boolean,
     compatibilityStatus: PartCompatibilityStatus,
     activeVehicleLabel: String?,
@@ -2613,7 +2667,9 @@ fun PartDetailModalSheet(
 
         HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
-        if (part.quoteRequired) {
+        val livePrice = partPrice?.price
+        val quoteRequired = livePrice?.quoteRequired ?: part.quoteRequired
+        if (quoteRequired) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Precio por cotizar",
@@ -2622,25 +2678,34 @@ fun PartDetailModalSheet(
                     color = KarsysBlack
                 )
                 Text(
-                    text = "Monto sujeto a cotización vigente",
+                    text = livePrice?.quoteMessage ?: "Monto sujeto a cotización vigente",
                     fontSize = 11.5.sp,
                     color = KarsysTextSecondary
                 )
             }
         } else {
+            val usd = livePrice?.usd ?: part.priceUsd
+            val ves = livePrice?.ves
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                    text = BimonetaryCalculator.formatUsd(usd),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                Text(
-                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KarsysTextSecondary
-                )
+                val vesLabel = when {
+                    ves != null -> "$ves VES (tasa BCV)"
+                    bcvRate != null -> "${BimonetaryCalculator.formatVes(usd, bcvRate, partPrice?.quantity ?: 1)} VES (tasa BCV)"
+                    else -> null
+                }
+                if (vesLabel != null) {
+                    Text(
+                        text = vesLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysTextSecondary
+                    )
+                }
             }
         }
     }

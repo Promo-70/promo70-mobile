@@ -170,6 +170,11 @@ fun KarsysClientScreen(
         onRequestQuote = viewModel::requestQuoteForPart,
         onClearAllFilters = viewModel::clearAllFilters,
         onOpenPartDetail = viewModel::openPartDetailModal,
+        onUpdatePartPriceQuantity = viewModel::updatePartPriceQuantity,
+        onSelectVehicleBrand = viewModel::selectVehicleBrand,
+        onSelectVehicleModel = viewModel::selectVehicleModel,
+        onSelectVehicleYear = viewModel::selectVehicleYear,
+        onApplySelectedVehicle = viewModel::applySelectedVehicle,
         onResendVerification = viewModel::resendVerificationEmail,
         onRequestPasswordReset = viewModel::requestPasswordReset,
         onSignOutEverywhere = viewModel::signOutEverywhere,
@@ -241,6 +246,11 @@ fun KarsysClientScreenContent(
     onRequestQuote: (String) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onOpenPartDetail: (String) -> Unit = {},
+    onUpdatePartPriceQuantity: (Int) -> Unit = {},
+    onSelectVehicleBrand: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectVehicleModel: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectVehicleYear: (Int) -> Unit = {},
+    onApplySelectedVehicle: () -> Unit = {},
     onResendVerification: (String) -> Unit = {},
     onRequestPasswordReset: (String) -> Unit = {},
     onSignOutEverywhere: () -> Unit = {},
@@ -263,6 +273,8 @@ fun KarsysClientScreenContent(
                 KarsysStatusAndBcvStrip(
                     isOffline = uiState.isOffline,
                     bcvRate = uiState.currentBcvRate,
+                    rateDateLabel = uiState.rateEffectiveDateLabel,
+                    rateFromCache = uiState.rateFromCache,
                     serverReachable = uiState.serverReachable,
                     lastSyncedAtLabel = uiState.lastSyncedAtLabel,
                     onStatusClick = onOpenServerConfig,
@@ -389,7 +401,11 @@ fun KarsysClientScreenContent(
                 onApplyQuickFilter = onApplyQuickFilter,
                 onPickSavedVehicle = onSelectSavedVehicleFilter,
                 onResetFilter = onClearVehicleFilter,
-                allowSavedVehicles = !presentationMode
+                allowSavedVehicles = !presentationMode,
+                onSelectBrand = onSelectVehicleBrand,
+                onSelectModel = onSelectVehicleModel,
+                onSelectYear = onSelectVehicleYear,
+                onApplySelectedVehicle = onApplySelectedVehicle
             )
         }
         is KarsysActiveModal.PartDetail -> {
@@ -398,6 +414,8 @@ fun KarsysClientScreenContent(
                 PartDetailModalSheet(
                     part = part,
                     bcvRate = uiState.currentBcvRate,
+                    partPrice = uiState.partPrice,
+                    onQuantityChange = onUpdatePartPriceQuantity,
                     isOffline = uiState.isOffline,
                     compatibilityStatus = uiState.evaluatePartCompatibility(part),
                     activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
@@ -603,7 +621,13 @@ private fun CatalogTabList(
             }
         }
 
-        if (displayedParts.isEmpty()) {
+        if (!uiState.catalogAvailable && !uiState.hasAnyActiveFilter) {
+            item {
+                DashedEmptyStateCard(
+                    message = "Catálogo disponible próximamente. Busca por código o por vehículo."
+                )
+            }
+        } else if (displayedParts.isEmpty()) {
             item {
                 DashedEmptyStateCard(
                     message = "No encontramos repuestos con los filtros seleccionados.\nReinicia la búsqueda, el vehículo o la categoría para empezar de nuevo.",

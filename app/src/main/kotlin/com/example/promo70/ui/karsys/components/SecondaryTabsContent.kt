@@ -353,13 +353,13 @@ fun RepeatTabContent(
 @Composable
 private fun RepeatHistoryCard(
     record: RepeatPurchaseRecord,
-    currentBcvRate: String,
+    currentBcvRate: String?,
     onRepeat: () -> Unit
 ) {
     val totalUsd = BimonetaryCalculator.sumLinesUsd(
         record.items.map { it.unitPriceUsd to it.quantity }
     )
-    val totalVes = BimonetaryCalculator.formatVes(totalUsd, currentBcvRate, 1)
+    val totalVes = currentBcvRate?.let { BimonetaryCalculator.formatVes(totalUsd, it, 1) }
     val summary = record.items.joinToString(" + ") { "${it.name} (×${it.quantity})" }
 
     Surface(
@@ -420,7 +420,7 @@ private fun RepeatHistoryCard(
                         color = KarsysBlack
                     )
                     Text(
-                        text = "$totalVes VES hoy",
+                        text = if (totalVes != null) "$totalVes VES hoy" else "VES no disponible",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = KarsysTextSecondary
@@ -834,7 +834,7 @@ fun AuthGateCard(
 fun FloatingQuickCartBar(
     totalQuantity: Int,
     formattedTotalUsd: String,
-    formattedTotalVes: String,
+    formattedTotalVes: String?,
     onOpenCart: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -860,12 +860,14 @@ fun FloatingQuickCartBar(
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "$formattedTotalVes VES",
-                    color = KarsysSilverGray,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                if (formattedTotalVes != null) {
+                    Text(
+                        text = "$formattedTotalVes VES",
+                        color = KarsysSilverGray,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             Button(

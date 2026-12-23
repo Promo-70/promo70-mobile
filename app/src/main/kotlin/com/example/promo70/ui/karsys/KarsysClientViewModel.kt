@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
@@ -129,17 +130,39 @@ class KarsysClientViewModel(
                         isLoadingCatalog = false,
                         serverReachable = true,
                         lastSyncedAtLabel = syncTime,
-                        partsCatalog = bootstrap.parts.ifEmpty { state.partsCatalog },
+                        partsCatalog = if (bootstrap.catalogAvailable) {
+                            bootstrap.parts.ifEmpty { state.partsCatalog }
+                        } else {
+                            state.partsCatalog
+                        },
                         backendCategories = mappedCategories,
-                        currentBcvRate = bootstrap.rate?.rateValue ?: state.currentBcvRate
+                        catalogAvailable = bootstrap.catalogAvailable,
+                        vehicleSelector = state.vehicleSelector.copy(
+                            brands = bootstrap.vehicleBrands,
+                            models = emptyList(),
+                            years = emptyList(),
+                            selectedBrand = null,
+                            selectedModel = null,
+                            selectedYear = null
+                        ),
+                        currentBcvRate = bootstrap.rate?.rateValue,
+                        rateEffectiveDateLabel = bootstrap.rate?.effectiveDate?.let(::formatRateDate),
+                        rateFromCache = bootstrap.rate?.fromCache == true
                     )
                 }
             }.onFailure {
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingCatalog = false,
-                        serverReachable = false
-                    )
+                viewModelScope.launch {
+                    val cached = repository.cachedRate()
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoadingCatalog = false,
+                            serverReachable = false,
+                            currentBcvRate = cached?.rateValue ?: state.currentBcvRate,
+                            rateEffectiveDateLabel = cached?.effectiveDate?.let(::formatRateDate)
+                                ?: state.rateEffectiveDateLabel,
+                            rateFromCache = cached != null
+                        )
+                    }
                 }
             }
         }
@@ -229,8 +252,45 @@ class KarsysClientViewModel(
     }
 
     fun openPartDetailModal(partId: String) {
-        if (findPartByIdInState(partId) == null) return
-        _uiState.update { it.copy(activeModal = KarsysActiveModal.PartDetail(partId)) }
+        val part = findPartByIdInState(partId) ?: return
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.PartDetail(partId),
+                partPrice = PartPriceState(partId = partId, quantity = 1, isLoading = true)
+            )
+        }
+        refreshPartPrice(part.publicId.ifBlank { part.id }, 1)
+    }
+
+    fun updatePartPriceQuantity(delta: Int) {
+        val current = _uiState.value.partPrice ?: return
+        val next = (current.quantity + delta).coerceAtLeast(1)
+        if (next == current.quantity) return
+        _uiState.update { it.copy(partPrice = current.copy(quantity = next, isLoading = true)) }
+        val part = findPartByIdInState(current.partId) ?: return
+        refreshPartPrice(part.publicId.ifBlank { part.id }, next)
+    }
+
+    private fun refreshPartPrice(productPublicId: String, quantity: Int) {
+        viewModelScope.launch {
+            val result = repository.fetchProductPrice(productPublicId, quantity)
+            _uiState.update { state ->
+                val current = state.partPrice ?: return@update state
+                result.fold(
+                    onSuccess = { price ->
+                        state.copy(partPrice = current.copy(price = price, isLoading = false, errorMessage = null))
+                    },
+                    onFailure = { error ->
+                        state.copy(
+                            partPrice = current.copy(
+                                isLoading = false,
+                                errorMessage = error.message ?: "No se pudo consultar el precio."
+                            )
+                        )
+                    }
+                )
+            }
+        }
     }
 
     fun selectCategory(category: PartCategory) {
@@ -350,7 +410,10 @@ class KarsysClientViewModel(
                 lastSyncedAtLabel = syncTime,
                 partsCatalog = activeParts,
                 backendCategories = mappedCategories ?: state.backendCategories,
-                currentBcvRate = remoteBootstrap?.rate?.rateValue ?: state.currentBcvRate
+                currentBcvRate = remoteBootstrap?.rate?.rateValue,
+                rateEffectiveDateLabel = remoteBootstrap?.rate?.effectiveDate?.let(::formatRateDate),
+                rateFromCache = remoteBootstrap?.rate?.fromCache == true,
+                catalogAvailable = remoteBootstrap?.catalogAvailable ?: state.catalogAvailable
             )
         }
     }
@@ -361,6 +424,83 @@ class KarsysClientViewModel(
 
     fun openVehiclePickerModal() {
         _uiState.update { it.copy(activeModal = KarsysActiveModal.VehiclePicker) }
+    }
+
+    fun selectVehicleBrand(brand: VehicleOptionDto) {
+        _uiState.update {
+            it.copy(
+                vehicleSelector = it.vehicleSelector.copy(
+                    selectedBrand = brand,
+                    selectedModel = null,
+                    selectedYear = null,
+                    models = emptyList(),
+                    years = emptyList(),
+                    isLoading = true
+                )
+            )
+        }
+        viewModelScope.launch {
+            val models = repository.fetchVehicleModels(brand.id).getOrDefault(emptyList())
+            _uiState.update { state ->
+                if (state.vehicleSelector.selectedBrand?.id != brand.id) state
+                else state.copy(
+                    vehicleSelector = state.vehicleSelector.copy(models = models, isLoading = false)
+                )
+            }
+        }
+    }
+
+    fun selectVehicleModel(model: VehicleOptionDto) {
+        _uiState.update {
+            it.copy(
+                vehicleSelector = it.vehicleSelector.copy(
+                    selectedModel = model,
+                    selectedYear = null,
+                    years = emptyList(),
+                    isLoading = true
+                )
+            )
+        }
+        viewModelScope.launch {
+            val years = repository.fetchVehicleYears(model.id).getOrDefault(emptyList())
+            _uiState.update { state ->
+                if (state.vehicleSelector.selectedModel?.id != model.id) state
+                else state.copy(
+                    vehicleSelector = state.vehicleSelector.copy(years = years, isLoading = false)
+                )
+            }
+        }
+    }
+
+    fun selectVehicleYear(year: Int) {
+        _uiState.update {
+            it.copy(vehicleSelector = it.vehicleSelector.copy(selectedYear = year))
+        }
+    }
+
+    fun applySelectedVehicle() {
+        val selector = _uiState.value.vehicleSelector
+        val brand = selector.selectedBrand ?: return
+        val model = selector.selectedModel ?: return
+        val year = selector.selectedYear ?: return
+        val filter = ActiveVehicleFilter(
+            source = VehicleFilterSource.QUICK,
+            brand = brand.name,
+            model = model.name,
+            year = year,
+            brandId = brand.id,
+            modelId = model.id
+        )
+        _uiState.update {
+            it.copy(
+                activeVehicleFilter = filter,
+                vehicleSearchParts = null,
+                pendingVariantPrompt = null,
+                activeModal = KarsysActiveModal.None,
+                toastMessage = "Filtrando para ${filter.fullReferenceLabel}"
+            )
+        }
+        triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
     }
 
     fun applyQuickVehicleFilter(
@@ -455,12 +595,9 @@ class KarsysClientViewModel(
         val prompt = _uiState.value.pendingVariantPrompt ?: return
 
         if (prompt.field == "carId") {
-            val spec = findVehicleSpecInState(currentFilter.brand, currentFilter.model)
-            val matchedCar = spec?.carVariants?.firstOrNull { it.carId == option.value }
             val updatedFilter = currentFilter.copy(
                 carId = option.value,
-                variantValue = option.label,
-                engineId = matchedCar?.engineId?.takeIf { it.isNotBlank() } ?: currentFilter.engineId
+                variantValue = option.label
             )
             _uiState.update {
                 it.copy(
@@ -590,8 +727,8 @@ class KarsysClientViewModel(
                         year = syncedVehicle.year,
                         variantName = syncedVehicle.variantName,
                         variantValue = syncedVehicle.variantValue,
-                        brandId = spec?.brandId,
-                        modelId = spec?.modelId,
+                        brandId = filter.brandId ?: spec?.brandId,
+                        modelId = filter.modelId ?: spec?.modelId,
                         carId = syncedVehicle.carId
                     ),
                     toastMessage = "${syncedVehicle.brand} ${syncedVehicle.model} guardado en Mis Vehículos"
@@ -769,7 +906,8 @@ class KarsysClientViewModel(
         val state = _uiState.value
         val part = findPartByIdInState(partId) ?: return
         if (!part.isAvailable) return
-        if (part.quoteRequired) {
+        val livePrice = state.partPrice?.takeIf { it.partId == partId }?.price
+        if (part.quoteRequired || livePrice?.quoteRequired == true) {
             requestQuoteForPart(partId)
             return
         }
@@ -915,11 +1053,15 @@ class KarsysClientViewModel(
         val createdAt = "Hoy, ${timeFormatter.format(Date())}"
         val itemsSummary = current.cartItems.joinToString(" + ") { "${it.name} (×${it.quantity})" }
         val totalUsd = current.totalCartUsd
-        val rateDecimal = current.currentBcvRate.toBigDecimalOrNull() ?: BigDecimal(BimonetaryCalculator.RATE_BCV_BASE)
-        val totalVes = (totalUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO)
-            .multiply(rateDecimal)
-            .setScale(2, RoundingMode.HALF_UP)
-            .toPlainString()
+        val rateDecimal = current.currentBcvRate?.toBigDecimalOrNull()
+        val totalVes = if (rateDecimal == null) {
+            ""
+        } else {
+            (totalUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                .multiply(rateDecimal)
+                .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString()
+        }
 
         val finalOrder = SalesOrder(
             sequenceNumber = nextSeq,
@@ -930,7 +1072,7 @@ class KarsysClientViewModel(
             deliveryMode = current.selectedDeliveryMode,
             itemsSummary = itemsSummary,
             totalUsd = totalUsd,
-            rateSnapshot = current.currentBcvRate,
+            rateSnapshot = current.currentBcvRate.orEmpty(),
             status = OrderSyncStatus.PENDING_OFFLINE,
             orderNumber = orderNumber,
             deliveryAddress = current.deliveryAddress.trim(),
@@ -1468,6 +1610,12 @@ class KarsysClientViewModel(
                 orders = state.orders
             )
         )
+    }
+
+    private fun formatRateDate(raw: String): String {
+        val day = raw.take(10)
+        val parts = day.split("-")
+        return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else raw
     }
 
     private fun findVehicleSpecInState(brand: String, model: String): VehicleModelSpec? {

@@ -697,4 +697,152 @@ class KarsysClientViewModelTest {
         assertTrue(viewModel.uiState.value.isGuest)
         assertNull(viewModel.uiState.value.customer)
     }
+
+    private fun catalogRepo(
+        rate: RateSnapshot? = RateSnapshot("947.402800", "2026-12-23T04:00:00.000Z", 1L, false),
+        catalogAvailable: Boolean = false,
+        searchOutcomes: MutableList<com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome> = mutableListOf(),
+        recordedSearches: MutableList<com.example.promo70.data.remote.catalog.VehicleSearchRequest> = mutableListOf(),
+        price: com.example.promo70.data.remote.catalog.ProductPriceDto = com.example.promo70.data.remote.catalog.ProductPriceDto(
+            usd = "38.00",
+            ves = "36001.31",
+            quoteRequired = false
+        )
+    ): KarsysClientRepository {
+        val delegate = DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository())
+        return object : KarsysClientRepository by delegate {
+            override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
+                return Result.success(
+                    BackendBootstrapData(
+                        parts = emptyList(),
+                        categories = emptyList(),
+                        vehicleBrands = listOf(
+                            com.example.promo70.data.remote.catalog.VehicleOptionDto("6", "Toyota")
+                        ),
+                        rate = rate,
+                        catalogAvailable = catalogAvailable
+                    )
+                )
+            }
+
+            override suspend fun fetchVehicleModels(brandId: String) = Result.success(
+                listOf(com.example.promo70.data.remote.catalog.VehicleOptionDto("6", "Corolla"))
+            )
+
+            override suspend fun fetchVehicleYears(modelId: String) = Result.success(listOf(2011, 2008))
+
+            override suspend fun searchRemoteByVehicle(
+                request: com.example.promo70.data.remote.catalog.VehicleSearchRequest
+            ): Result<com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome> {
+                recordedSearches += request
+                val outcome = if (searchOutcomes.isNotEmpty()) searchOutcomes.removeAt(0) else {
+                    com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome.ProductsFound(0, emptyList(), null)
+                }
+                return Result.success(outcome)
+            }
+
+            override suspend fun fetchProductPrice(productPublicId: String, quantity: Int) = Result.success(price)
+        }
+    }
+
+    @Test
+    fun vehicleSelector_cascadesBrandModelYear() = runTest {
+        val viewModel = createViewModel(repository = catalogRepo())
+        val brand = viewModel.uiState.value.vehicleSelector.brands.first()
+
+        viewModel.selectVehicleBrand(brand)
+        assertEquals("Corolla", viewModel.uiState.value.vehicleSelector.models.first().name)
+        assertNull(viewModel.uiState.value.vehicleSelector.selectedModel)
+
+        viewModel.selectVehicleModel(viewModel.uiState.value.vehicleSelector.models.first())
+        assertEquals(listOf(2011, 2008), viewModel.uiState.value.vehicleSelector.years)
+        viewModel.selectVehicleYear(2011)
+        assertEquals(2011, viewModel.uiState.value.vehicleSelector.selectedYear)
+
+        viewModel.selectVehicleBrand(brand)
+        assertNull(viewModel.uiState.value.vehicleSelector.selectedModel)
+        assertNull(viewModel.uiState.value.vehicleSelector.selectedYear)
+        assertTrue(viewModel.uiState.value.vehicleSelector.years.isEmpty())
+    }
+
+    @Test
+    fun vehicleSearch_variantRequired_thenRetriesWithCarId() = runTest {
+        val searches = mutableListOf<com.example.promo70.data.remote.catalog.VehicleSearchRequest>()
+        val outcomes = mutableListOf<com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome>(
+            com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome.VariantSelectionRequired(
+                kind = "VEHICLE",
+                field = "carId",
+                variable = "Motorización",
+                options = listOf(
+                    com.example.promo70.data.remote.catalog.VariantOptionDto("13", "1.8L 1ZZ-FE · Sincrónico")
+                )
+            ),
+            com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome.ProductsFound(0, emptyList(), null)
+        )
+        val viewModel = createViewModel(
+            repository = catalogRepo(searchOutcomes = outcomes, recordedSearches = searches)
+        )
+        val selector = viewModel.uiState.value.vehicleSelector
+        viewModel.selectVehicleBrand(selector.brands.first())
+        viewModel.selectVehicleModel(viewModel.uiState.value.vehicleSelector.models.first())
+        viewModel.selectVehicleYear(2011)
+        viewModel.applySelectedVehicle()
+
+        assertEquals("carId", viewModel.uiState.value.pendingVariantPrompt?.field)
+        viewModel.resolveVehicleSearchVariantPrompt(
+            com.example.promo70.ui.karsys.VariantPromptOption("13", "1.8L 1ZZ-FE · Sincrónico")
+        )
+
+        assertEquals(2, searches.size)
+        assertEquals("13", searches[1].carId)
+        assertEquals("1.8L 1ZZ-FE · Sincrónico", viewModel.uiState.value.activeVehicleFilter?.variantValue)
+    }
+
+    @Test
+    fun nullRate_hidesVesAmounts() = runTest {
+        val viewModel = createViewModel(repository = catalogRepo(rate = null))
+        viewModel.addPartToCart("p-elantra-2")
+
+        assertNull(viewModel.uiState.value.currentBcvRate)
+        assertNull(viewModel.uiState.value.formattedTotalCartVes)
+    }
+
+    @Test
+    fun productPrice_quoteRequired_showsMessage() = runTest {
+        val viewModel = createViewModel(
+            repository = catalogRepo(
+                price = com.example.promo70.data.remote.catalog.ProductPriceDto(
+                    quoteRequired = true,
+                    quoteMessage = "Solicita una cotización"
+                )
+            )
+        )
+        viewModel.openPartDetailModal("p-elantra-2")
+
+        assertEquals(true, viewModel.uiState.value.partPrice?.price?.quoteRequired)
+        assertEquals("Solicita una cotización", viewModel.uiState.value.partPrice?.price?.quoteMessage)
+        viewModel.addPartToCart("p-elantra-2")
+        assertTrue(viewModel.uiState.value.cartItems.isEmpty())
+    }
+
+    @Test
+    fun catalogUnavailable_setsFlag() = runTest {
+        val viewModel = createViewModel(repository = catalogRepo(catalogAvailable = false))
+        assertFalse(viewModel.uiState.value.catalogAvailable)
+    }
+
+    @Test
+    fun saveVehicle_staysLocal() = runTest {
+        val viewModel = createViewModel(repository = catalogRepo())
+        viewModel.signInWithDemoProfile("particular")
+        val before = viewModel.uiState.value.savedVehicles.size
+        val selector = viewModel.uiState.value.vehicleSelector
+        viewModel.selectVehicleBrand(selector.brands.first())
+        viewModel.selectVehicleModel(viewModel.uiState.value.vehicleSelector.models.first())
+        viewModel.selectVehicleYear(2008)
+        viewModel.applySelectedVehicle()
+        viewModel.saveActiveQuickFilterToVehicles()
+
+        assertEquals(before + 1, viewModel.uiState.value.savedVehicles.size)
+    }
 }
