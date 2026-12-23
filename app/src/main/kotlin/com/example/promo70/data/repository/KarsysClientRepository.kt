@@ -18,6 +18,8 @@ import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
 import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
+import com.example.promo70.data.remote.assistant.KarsysAssistantApi
+import com.example.promo70.data.remote.assistant.toResponse
 import com.example.promo70.data.remote.auth.AuthPayloadDto
 import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.remote.auth.MeDto
@@ -93,6 +95,16 @@ interface KarsysClientRepository {
     fun getPartsCatalog(): List<PartItem>
     fun getVehicleCatalog(): List<VehicleModelSpec>
     fun queryAssistant(mode: AssistantInputMode): AssistantQueryResponse
+
+    /** Pregunta al asistente. Si el refresco de sesión falla, consulta como visitante. */
+    suspend fun askAssistant(
+        text: String,
+        carId: String?,
+        vehicleText: String?
+    ): Result<AssistantQueryResponse>
+
+    /** Confirma el candidato elegido. Mismo manejo de token opcional que [askAssistant]. */
+    suspend fun confirmAssistantCandidate(queryId: String, productPublicId: String): Result<Unit>
 
     suspend fun getServerBaseUrl(): String
     suspend fun setServerBaseUrl(url: String): String
@@ -212,6 +224,7 @@ class DefaultKarsysClientRepository(
     private val catalogApi: KarsysCatalogApi? = null,
     private val publicCatalogSource: PublicCatalogSource? = null,
     private val quotesApi: KarsysQuotesApi? = null,
+    private val assistantApi: KarsysAssistantApi? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
@@ -243,6 +256,55 @@ class DefaultKarsysClientRepository(
             AssistantInputMode.VOICE -> KarsysSyntheticCatalog.buildVoiceAssistantResponse()
             AssistantInputMode.PHOTO -> KarsysSyntheticCatalog.buildPhotoAssistantResponse()
             AssistantInputMode.TEXT -> error("El asistente de texto usa askAssistant.")
+        }
+    }
+
+    override suspend fun askAssistant(
+        text: String,
+        carId: String?,
+        vehicleText: String?
+    ): Result<AssistantQueryResponse> {
+        val api = assistantApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return try {
+            val answer = api.ask(
+                baseUrl = getServerBaseUrl(),
+                text = text,
+                carId = carId,
+                vehicleText = vehicleText,
+                accessToken = assistantAccessToken()
+            )
+            Result.success(answer.toResponse(AssistantInputMode.TEXT))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun confirmAssistantCandidate(
+        queryId: String,
+        productPublicId: String
+    ): Result<Unit> {
+        val api = assistantApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return try {
+            api.confirm(
+                baseUrl = getServerBaseUrl(),
+                queryId = queryId,
+                productPublicId = productPublicId,
+                accessToken = assistantAccessToken()
+            )
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    /** Token vigente, o null si no hay sesión o el refresco falló. */
+    private suspend fun assistantAccessToken(): String? {
+        return try {
+            tokenProvider?.currentAccessToken()
+        } catch (_: Exception) {
+            null
         }
     }
 
