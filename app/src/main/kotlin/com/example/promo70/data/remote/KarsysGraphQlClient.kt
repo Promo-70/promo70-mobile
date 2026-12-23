@@ -25,7 +25,8 @@ data class GraphQlErrorLocation(
 @Serializable
 data class GraphQlErrorDetail(
     val field: String? = null,
-    val reason: String? = null
+    val reason: String? = null,
+    val requote: Boolean? = null
 )
 
 @Serializable
@@ -34,7 +35,8 @@ data class GraphQlErrorExtensions(
     val details: GraphQlErrorDetail? = null,
     val traceId: String? = null,
     val lockedUntil: String? = null,
-    val field: String? = null
+    val field: String? = null,
+    val reason: String? = null
 )
 
 @Serializable
@@ -50,13 +52,21 @@ data class GraphQlEnvelope(
     val errors: List<GraphQlErrorDto>? = null
 )
 
+/**
+ * Error de negocio del contrato PL-04.
+ *
+ * [reason] es `extensions.details.reason` (`REQUIRED` / `INVALID`); [extensionReason] es
+ * `extensions.reason` (`REUSED`, `SESSION_IDLE`, `RESET_LINK_INVALID`).
+ */
 class KarsysGraphQlException(
     override val message: String,
     val code: String? = null,
     val field: String? = null,
     val reason: String? = null,
     val lockedUntil: String? = null,
-    val traceId: String? = null
+    val traceId: String? = null,
+    val extensionReason: String? = null,
+    val requote: Boolean = false
 ) : Exception(message)
 
 class KarsysNetworkException(
@@ -132,7 +142,9 @@ class KarsysGraphQlClient(
                     field = firstError.extensions?.details?.field ?: firstError.extensions?.field,
                     reason = firstError.extensions?.details?.reason,
                     lockedUntil = firstError.extensions?.lockedUntil,
-                    traceId = firstError.extensions?.traceId
+                    traceId = firstError.extensions?.traceId,
+                    extensionReason = firstError.extensions?.reason,
+                    requote = firstError.extensions?.details?.requote == true
                 )
             }
 
