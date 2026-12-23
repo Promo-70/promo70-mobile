@@ -82,6 +82,35 @@ fun PublicProductDto.toPartItem(
     )
 }
 
+/**
+ * Convierte un resumen público (candidato del asistente) en [PartItem].
+ * Sin categoría: [PartCategory.ALL]. La fuente técnica es la del candidato o "Sugerencia del asistente".
+ */
+fun PublicProductSummaryDto.toPartItem(technicalSource: String? = null): PartItem {
+    val priceDecimal = price.usd?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val quoteRequired = price.quoteRequired || priceDecimal <= BigDecimal.ZERO
+    return PartItem(
+        id = id,
+        publicId = id,
+        category = PartCategory.ALL,
+        brand = manufacturerBrand,
+        model = "",
+        yearsLabel = "",
+        isUniversal = false,
+        name = name,
+        oemCode = oemCode,
+        alternateCode = "",
+        equivalence = "",
+        technicalSource = technicalSource?.ifBlank { null } ?: "Sugerencia del asistente",
+        requiresVariant = false,
+        priceUsd = priceDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+        isAvailable = availability == "AVAILABLE",
+        manufacturerBrand = manufacturerBrand,
+        quoteRequired = quoteRequired,
+        priceVesSnapshot = price.ves
+    )
+}
+
 private val IMAGE_SPEC_KEYS = setOf("imageurl", "image_url", "image", "photourl", "photo_url")
 
 private fun formatTechnicalSpecsSummary(specs: JsonElement?): String {

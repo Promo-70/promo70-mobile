@@ -242,6 +242,7 @@ class DefaultKarsysClientRepository(
         return when (mode) {
             AssistantInputMode.VOICE -> KarsysSyntheticCatalog.buildVoiceAssistantResponse()
             AssistantInputMode.PHOTO -> KarsysSyntheticCatalog.buildPhotoAssistantResponse()
+            AssistantInputMode.TEXT -> error("El asistente de texto usa askAssistant.")
         }
     }
 

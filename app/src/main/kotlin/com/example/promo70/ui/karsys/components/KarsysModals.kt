@@ -1668,7 +1668,7 @@ fun AssistantModalSheet(
                         "Consulta:"
                     }
                     OrderInfoNoteBox(
-                        title = "$headerPrefix \"${response.question}\"",
+                        title = "$headerPrefix \"${response.clarification.orEmpty()}\"",
                         text = "${response.interpretation} · Trace: ${response.traceId}",
                         containerColor = KarsysSurfacePrimarySoft,
                         borderColor = KarsysBorderPrimary,
@@ -1730,14 +1730,14 @@ fun AssistantModalSheet(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (candidate.requiresPreventiveWarning) {
+                                            color = if (response.lowConfidence) {
                                                 KarsysSurfaceSecondarySoft
                                             } else {
                                                 KarsysSurfacePrimarySoft
                                             },
                                             border = BorderStroke(
                                                 1.dp,
-                                                if (candidate.requiresPreventiveWarning) {
+                                                if (response.lowConfidence) {
                                                     KarsysBorderSecondary
                                                 } else {
                                                     KarsysBorderPrimary
@@ -1746,7 +1746,7 @@ fun AssistantModalSheet(
                                         ) {
                                             Text(
                                                 text = "${candidate.confidencePercent}% match",
-                                                color = if (candidate.requiresPreventiveWarning) {
+                                                color = if (response.lowConfidence) {
                                                     KarsysBurgundy
                                                 } else {
                                                     KarsysTurquoise
@@ -1771,7 +1771,7 @@ fun AssistantModalSheet(
                                     }
                                 }
 
-                                if (candidate.requiresPreventiveWarning) {
+                                if (response.lowConfidence) {
                                     Text(
                                         text = "Advertencia preventiva: confianza intermedia (0.50–0.70). Verifica modelo antes de comprar.",
                                         fontSize = 10.5.sp,
