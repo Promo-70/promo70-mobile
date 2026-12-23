@@ -33,6 +33,7 @@ import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -57,7 +58,8 @@ class KarsysClientViewModel(
     private val repository: KarsysClientRepository = DefaultKarsysClientRepository(),
     private val connectivityFlow: Flow<Boolean>? = null,
     private val assistantAnalyzeDelayMillis: Long = DEFAULT_ASSISTANT_ANALYZE_MILLIS,
-    private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS
+    private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
+    private val timeZone: TimeZone = TimeZone.getDefault()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -73,8 +75,17 @@ class KarsysClientViewModel(
 
     init {
         observeDeviceConnectivity()
+        observeSessionExpiration()
         loadServerUrlAndBootstrap()
         restoreSessionIfAvailable()
+    }
+
+    private fun observeSessionExpiration() {
+        viewModelScope.launch {
+            repository.sessionExpired.collect {
+                clearCustomerState(toast = "Tu sesión expiró. Inicia sesión de nuevo.")
+            }
+        }
     }
 
     private fun observeDeviceConnectivity() {
@@ -230,6 +241,7 @@ class KarsysClientViewModel(
             it.copy(
                 activeModal = KarsysActiveModal.None,
                 authErrorMessage = null,
+                authNotice = null,
                 addVehicleVariantError = null
             )
         }
@@ -1065,6 +1077,17 @@ class KarsysClientViewModel(
                     pendingAction = pendingAction,
                     isNewAccount = false
                 )
+            } catch (err: KarsysGraphQlException) {
+                _uiState.update {
+                    when (err.code) {
+                        "EMAIL_NOT_VERIFIED" -> it.copy(
+                            authErrorMessage = err.message,
+                            authNotice = AuthNotice.VerificationPending(emailOrPhone.trim().lowercase(), true)
+                        )
+                        "ACCOUNT_LOCKED" -> it.copy(authErrorMessage = formatAccountLocked(err.lockedUntil))
+                        else -> it.copy(authErrorMessage = formatAuthException(err))
+                    }
+                }
             } catch (err: Exception) {
                 _uiState.update {
                     it.copy(authErrorMessage = formatAuthException(err))
@@ -1134,7 +1157,8 @@ class KarsysClientViewModel(
                 repeatHistory = workspace.repeatHistory,
                 orders = workspace.orders,
                 activeModal = KarsysActiveModal.None,
-                authErrorMessage = null
+                authErrorMessage = null,
+                authNotice = null
             )
         }
 
@@ -1204,24 +1228,69 @@ class KarsysClientViewModel(
     fun signOut() {
         viewModelScope.launch {
             repository.signOut()
-            _uiState.update { state ->
-                val nextFilter = if (state.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
-                    null
-                } else {
-                    state.activeVehicleFilter
+            clearCustomerState(toast = "Sesión cerrada · Modo invitado activo")
+        }
+    }
+
+    fun signOutEverywhere() {
+        viewModelScope.launch {
+            repository.signOutEverywhere()
+                .onSuccess { clearCustomerState(toast = "Cerraste la sesión en todos tus dispositivos") }
+                .onFailure { err -> _uiState.update { it.copy(toastMessage = formatAuthException(err)) } }
+        }
+    }
+
+    fun resendVerificationEmail(email: String) {
+        viewModelScope.launch {
+            repository.resendVerificationEmail(email.trim().lowercase())
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(toastMessage = "Si la cuenta existe y no está confirmada, te enviamos un nuevo enlace.")
+                    }
                 }
-                state.copy(
-                    customer = null,
-                    savedVehicles = emptyList(),
-                    repeatHistory = emptyList(),
-                    orders = emptyList(),
-                    activeVehicleFilter = nextFilter,
-                    vehicleSearchParts = if (nextFilter == null) null else state.vehicleSearchParts,
-                    activeModal = KarsysActiveModal.None,
-                    activeTab = KarsysBottomTab.CATALOG,
-                    toastMessage = "Sesión cerrada · Modo invitado activo"
-                )
+                .onFailure { err -> _uiState.update { it.copy(authErrorMessage = formatAuthException(err)) } }
+        }
+    }
+
+    fun requestPasswordReset(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank()) {
+            _uiState.update { it.copy(authErrorMessage = DomainErrorCode.MISSING_LOGIN_CREDENTIALS.formatWithDetail("Ingresa tu correo.")) }
+            return
+        }
+        viewModelScope.launch {
+            repository.requestPasswordReset(cleanEmail)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(authErrorMessage = null, authNotice = AuthNotice.PasswordResetSent(cleanEmail))
+                    }
+                }
+                .onFailure { err -> _uiState.update { it.copy(authErrorMessage = formatAuthException(err)) } }
+        }
+    }
+
+    fun dismissAuthNotice() {
+        _uiState.update { it.copy(authNotice = null) }
+    }
+
+    private fun clearCustomerState(toast: String) {
+        _uiState.update { state ->
+            val nextFilter = if (state.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
+                null
+            } else {
+                state.activeVehicleFilter
             }
+            state.copy(
+                customer = null,
+                savedVehicles = emptyList(),
+                repeatHistory = emptyList(),
+                orders = emptyList(),
+                activeVehicleFilter = nextFilter,
+                vehicleSearchParts = if (nextFilter == null) null else state.vehicleSearchParts,
+                activeModal = KarsysActiveModal.None,
+                activeTab = KarsysBottomTab.CATALOG,
+                toastMessage = toast
+            )
         }
     }
 
@@ -1357,6 +1426,19 @@ class KarsysClientViewModel(
         }
         return backendCategories.firstOrNull { it.slug == slugPrefix }?.id
             ?: backendCategories.firstOrNull { it.slug.startsWith(slugPrefix) }?.id
+    }
+
+    private fun formatAccountLocked(lockedUntilIso: String?): String {
+        val lockedAt = lockedUntilIso?.let { raw ->
+            listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'").firstNotNullOfOrNull { pattern ->
+                runCatching {
+                    SimpleDateFormat(pattern, Locale.US).apply { this.timeZone = TimeZone.getTimeZone("UTC") }.parse(raw)
+                }.getOrNull()
+            }
+        } ?: return "Cuenta bloqueada temporalmente por intentos fallidos."
+        val localTime = SimpleDateFormat("HH:mm", Locale.US).apply { this.timeZone = this@KarsysClientViewModel.timeZone }
+            .format(lockedAt)
+        return "Cuenta bloqueada por intentos fallidos hasta las $localTime."
     }
 
     private fun formatAuthException(err: Throwable): String {

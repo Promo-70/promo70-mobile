@@ -56,7 +56,7 @@ enum class DeliveryMode(val displayName: String) {
  */
 @Serializable
 enum class OrderSyncStatus(val displayLabel: String) {
-    PENDING_OFFLINE("Pendiente de envío"),
+    PENDING_OFFLINE("Pendiente · se enviará cuando los pedidos en línea estén disponibles"),
     RESERVED("Unidades reservadas"),
     PENDING_CONFLICT("En revisión por cambio"),
     CANCELLED("Cancelado")

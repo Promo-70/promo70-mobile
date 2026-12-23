@@ -45,6 +45,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +82,7 @@ import com.example.promo70.model.PartItem
 import com.example.promo70.model.VehicleFilterSource
 import com.example.promo70.model.VehicleModelSpec
 import com.example.promo70.ui.karsys.AssistantStage
+import com.example.promo70.ui.karsys.AuthNotice
 import com.example.promo70.ui.karsys.AuthSheetTab
 import com.example.promo70.ui.karsys.KarsysActiveModal
 import com.example.promo70.ui.karsys.KarsysClientUiState
@@ -862,19 +864,21 @@ fun AuthModalSheet(
     onDismiss: () -> Unit,
     onLogin: (emailOrPhone: String, password: String) -> Unit,
     onRegister: (
-        accountType: AccountType,
         name: String,
         documentId: String,
-        emailOrPhone: String,
+        email: String,
         password: String
     ) -> Unit,
-    onDemoSignIn: (String) -> Unit
+    onDemoSignIn: (String) -> Unit,
+    authNotice: AuthNotice? = null,
+    onResendVerification: (email: String) -> Unit = {},
+    onRequestPasswordReset: (email: String) -> Unit = {}
 ) {
     var activeTab by remember(modalState) { mutableStateOf(modalState.initialTab) }
     var loginEmail by remember { mutableStateOf("") }
     var loginPass by remember { mutableStateOf("") }
+    var resetEmail by remember { mutableStateOf("") }
 
-    var regType by remember { mutableStateOf(AccountType.PARTICULAR) }
     var regName by remember { mutableStateOf("") }
     var regDoc by remember { mutableStateOf("") }
     var regEmail by remember { mutableStateOf("") }
@@ -890,7 +894,7 @@ fun AuthModalSheet(
             PendingAuthAction.CHECKOUT -> {
                 OrderInfoNoteBox(
                     title = "Último paso:",
-                    text = "Accede o crea tu cuenta para apartar las piezas y congelar la tasa BCV.",
+                    text = "Inicia sesión para guardar tu pedido. Se enviará cuando los pedidos en línea estén disponibles.",
                     containerColor = KarsysSurfacePrimarySoft,
                     borderColor = KarsysBorderPrimary,
                     textColor = KarsysBlack,
@@ -911,10 +915,47 @@ fun AuthModalSheet(
             null -> Unit
         }
 
+        when (authNotice) {
+            is AuthNotice.VerificationPending -> {
+                OrderInfoNoteBox(
+                    title = "Confirma tu correo:",
+                    text = if (authNotice.verificationSent) {
+                        "Te enviamos un enlace a ${authNotice.email}. Confírmalo y luego inicia sesión."
+                    } else {
+                        "No pudimos enviar el correo de confirmación. Toca «Reenviar correo»."
+                    },
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+                OutlinedButton(
+                    onClick = { onResendVerification(authNotice.email) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, KarsysTurquoise)
+                ) {
+                    Text("Reenviar correo", color = KarsysTurquoise, fontWeight = FontWeight.Bold)
+                }
+            }
+            is AuthNotice.PasswordResetSent -> {
+                OrderInfoNoteBox(
+                    title = "Revisa tu correo:",
+                    text = "Si el correo está registrado, recibirás un enlace para restablecer tu contraseña (vence en 30 minutos).",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
+            null -> Unit
+        }
+
         SegmentedSelector(
             leftLabel = "Iniciar sesión",
             rightLabel = "Crear cuenta",
-            isLeftSelected = activeTab == AuthSheetTab.LOGIN,
+            isLeftSelected = activeTab != AuthSheetTab.REGISTER,
             onSelectLeft = {
                 activeTab = AuthSheetTab.LOGIN
                 onClearError()
@@ -995,6 +1036,17 @@ fun AuthModalSheet(
                     )
                 }
 
+                TextButton(
+                    onClick = {
+                        resetEmail = loginEmail.takeIf { it.contains("@") }.orEmpty()
+                        activeTab = AuthSheetTab.FORGOT_PASSWORD
+                        onClearError()
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("¿Olvidaste tu contraseña?", color = KarsysTurquoise, fontWeight = FontWeight.SemiBold)
+                }
+
                 HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
                 Text(
@@ -1016,38 +1068,58 @@ fun AuthModalSheet(
                     onClick = { onDemoSignIn("taller") }
                 )
             }
-        } else {
+        } else if (activeTab == AuthSheetTab.FORGOT_PASSWORD) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                FieldLabel("Tipo de perfil")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AccountType.entries.forEach { type ->
-                        val isSelected = regType == type
-                        val label = if (type == AccountType.WORKSHOP) "Taller / Flota" else "Particular"
-                        Surface(
-                            onClick = { regType = type },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) KarsysSurfacePrimarySoft else KarsysWhite,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) KarsysTurquoise else KarsysBorderDefault
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) KarsysTurquoise else KarsysBlack,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp)
-                            )
-                        }
+                Column {
+                    FieldLabel("Correo de tu cuenta *")
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = {
+                            resetEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage,
+                            color = KarsysBurgundy,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
                     }
                 }
-
+                Button(
+                    onClick = { onRequestPasswordReset(resetEmail) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite,
+                        disabledContainerColor = KarsysSurfaceSubtle,
+                        disabledContentColor = KarsysSilverGray
+                    )
+                ) {
+                    Text("Enviar enlace de recuperación", fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = {
+                        activeTab = AuthSheetTab.LOGIN
+                        onClearError()
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Volver a iniciar sesión", color = KarsysTurquoise, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -1127,7 +1199,7 @@ fun AuthModalSheet(
                 }
 
                 Button(
-                    onClick = { onRegister(regType, regName, regDoc, regEmail, regPass) },
+                    onClick = { onRegister(regName, regDoc, regEmail, regPass) },
                     enabled = !isOffline,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
@@ -1139,7 +1211,7 @@ fun AuthModalSheet(
                     )
                 ) {
                     Text(
-                        text = if (isCheckout) "Registrarme y confirmar compra" else "Crear cuenta",
+                        text = "Crear cuenta",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1189,7 +1261,8 @@ private fun DemoAccountRowButton(
 fun AccountProfileModalSheet(
     uiState: KarsysClientUiState,
     onDismiss: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onSignOutEverywhere: () -> Unit = {}
 ) {
     val customer = uiState.customer ?: return
     KarsysSheetContainer(
@@ -1258,6 +1331,20 @@ fun AccountProfileModalSheet(
                 )
             ) {
                 Text("Cerrar sesión", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (customer.demoKey == null) {
+            TextButton(
+                onClick = onSignOutEverywhere,
+                enabled = !uiState.isOffline,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Cerrar sesión en todos los dispositivos",
+                    color = KarsysBurgundy,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

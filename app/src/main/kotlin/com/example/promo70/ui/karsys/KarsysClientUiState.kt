@@ -41,7 +41,8 @@ enum class PendingAuthAction {
  */
 enum class AuthSheetTab {
     LOGIN,
-    REGISTER
+    REGISTER,
+    FORGOT_PASSWORD
 }
 
 /**

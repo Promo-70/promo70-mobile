@@ -147,7 +147,7 @@ fun KarsysClientScreen(
         onOpenAuth = { viewModel.openAuthModal() },
         onClearAuthError = viewModel::clearAuthError,
         onLogin = viewModel::submitLogin,
-        onRegister = { type, name, doc, email, pass ->
+        onRegister = { name, doc, email, pass ->
             viewModel.submitRegistration(name, doc, email, pass)
         },
         onDemoSignIn = viewModel::signInWithDemoProfile,
@@ -163,6 +163,9 @@ fun KarsysClientScreen(
         onRequestQuote = viewModel::requestQuoteForPart,
         onClearAllFilters = viewModel::clearAllFilters,
         onOpenPartDetail = viewModel::openPartDetailModal,
+        onResendVerification = viewModel::resendVerificationEmail,
+        onRequestPasswordReset = viewModel::requestPasswordReset,
+        onSignOutEverywhere = viewModel::signOutEverywhere,
         presentationMode = presentationMode,
         modifier = modifier
     )
@@ -208,10 +211,9 @@ fun KarsysClientScreenContent(
     onClearAuthError: () -> Unit,
     onLogin: (emailOrPhone: String, password: String) -> Unit,
     onRegister: (
-        accountType: AccountType,
         name: String,
         documentId: String,
-        emailOrPhone: String,
+        email: String,
         password: String
     ) -> Unit,
     onDemoSignIn: (String) -> Unit,
@@ -228,6 +230,9 @@ fun KarsysClientScreenContent(
     onRequestQuote: (String) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onOpenPartDetail: (String) -> Unit = {},
+    onResendVerification: (String) -> Unit = {},
+    onRequestPasswordReset: (String) -> Unit = {},
+    onSignOutEverywhere: () -> Unit = {},
     presentationMode: Boolean = true
 ) {
     Scaffold(
@@ -419,7 +424,10 @@ fun KarsysClientScreenContent(
                     onDismiss = onCloseModal,
                     onLogin = onLogin,
                     onRegister = onRegister,
-                    onDemoSignIn = onDemoSignIn
+                    onDemoSignIn = onDemoSignIn,
+                    authNotice = uiState.authNotice,
+                    onResendVerification = onResendVerification,
+                    onRequestPasswordReset = onRequestPasswordReset
                 )
             }
         }
@@ -428,7 +436,8 @@ fun KarsysClientScreenContent(
                 AccountProfileModalSheet(
                     uiState = uiState,
                     onDismiss = onCloseModal,
-                    onSignOut = onSignOut
+                    onSignOut = onSignOut,
+                    onSignOutEverywhere = onSignOutEverywhere
                 )
             }
         }
@@ -651,7 +660,7 @@ fun KarsysClientCatalogPreview() {
             onOpenAuth = {},
             onClearAuthError = {},
             onLogin = { _, _ -> },
-            onRegister = { _, _, _, _, _ -> },
+            onRegister = { _, _, _, _ -> },
             onDemoSignIn = {},
             onSignOut = {},
             onOpenAssistant = {},
