@@ -36,7 +36,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.promo70.data.local.datastore.authSessionDataStore
 import com.example.promo70.data.local.datastore.userPreferencesDataStore
 import com.example.promo70.data.remote.AndroidNetworkConnectivityObserver
+import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysRemoteDataSource
+import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
@@ -94,10 +96,12 @@ fun KarsysClientScreen(
     val appContext = LocalContext.current.applicationContext
     val viewModel: KarsysClientViewModel = viewModel {
         val sessionRepo = DataStoreSessionRepository(appContext.authSessionDataStore)
+        val graphQlClient = KarsysGraphQlClient()
         val clientRepo = DefaultKarsysClientRepository(
             sessionRepository = sessionRepo,
             preferencesDataStore = appContext.userPreferencesDataStore,
-            remoteDataSource = KarsysRemoteDataSource()
+            remoteDataSource = KarsysRemoteDataSource(graphQlClient),
+            authApi = KarsysAuthApi(graphQlClient)
         )
         val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
         KarsysClientViewModel(
@@ -144,7 +148,7 @@ fun KarsysClientScreen(
         onClearAuthError = viewModel::clearAuthError,
         onLogin = viewModel::submitLogin,
         onRegister = { type, name, doc, email, pass ->
-            viewModel.submitRegistration(type, name, doc, email, pass)
+            viewModel.submitRegistration(name, doc, email, pass)
         },
         onDemoSignIn = viewModel::signInWithDemoProfile,
         onSignOut = viewModel::signOut,

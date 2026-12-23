@@ -120,7 +120,7 @@ class KarsysClientViewModelTest {
     }
 
     @Test
-    fun guestCheckout_triggersAuthGate_registersAndSubmitsOrderWithFrozenBcvAndUuidV7() = runTest {
+    fun guestCheckout_registrationShowsVerification_thenLoginSubmitsLocalPendingOrder() = runTest {
         val sessionRepository = InMemorySessionRepository()
         val viewModel = createViewModel(sessionRepository)
 
@@ -139,36 +139,36 @@ class KarsysClientViewModelTest {
         assertNotNull(modal)
         assertEquals(PendingAuthAction.CHECKOUT, modal?.pendingAction)
 
-        // Registro de cuenta nueva completa automáticamente el pedido y guarda el carro filtrado
+        // El registro no abre sesión: queda pendiente de confirmar el correo
         viewModel.submitRegistration(
-            accountType = AccountType.PARTICULAR,
             name = "Juan Pérez",
             documentId = "v-18456789",
-            emailOrPhone = "juan@correo.com",
+            email = "juan@correo.com",
             password = "12345678"
         )
+        assertTrue(viewModel.uiState.value.isGuest)
+        assertTrue(viewModel.uiState.value.authNotice is AuthNotice.VerificationPending)
+        assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
+
+        // Tras iniciar sesión, el checkout pendiente guarda el pedido solo en el dispositivo
+        viewModel.openAuthModal(pendingAction = PendingAuthAction.CHECKOUT)
+        viewModel.submitLogin("juan@correo.com", "12345678")
 
         val state = viewModel.uiState.value
         assertFalse(state.isGuest)
-        assertEquals("V-18456789", state.customer?.documentId)
         assertTrue(state.cartItems.isEmpty())
         assertEquals(KarsysBottomTab.ORDERS, state.activeTab)
-        assertEquals(1, state.savedVehicles.size)
-        assertEquals(VehicleFilterSource.SAVED, state.activeVehicleFilter?.source)
 
         val createdOrder = state.orders.first()
         assertTrue(UuidV7Generator.isValidUuidV7(createdOrder.publicId))
-        assertEquals(OrderSyncStatus.RESERVED, createdOrder.status)
+        assertEquals(OrderSyncStatus.PENDING_OFFLINE, createdOrder.status)
         assertEquals(BimonetaryCalculator.RATE_BCV_BASE, createdOrder.rateSnapshot)
         assertEquals(DeliveryMode.DISPATCH, createdOrder.deliveryMode)
-
-        // Verificar que la sesión cifrada se persistió en SessionRepository
         assertTrue(sessionRepository.sessionFlow.first().isAuthenticated)
     }
 
     @Test
-    fun realConnectivityLossAndRecovery_queuesOfflineOrderAndSyncsOrFlagsRealConflict() = runTest {
-        var failSyncWithConflict = false
+    fun connectivityRecovery_keepsOrdersPendingWithoutRemoteSync() = runTest {
         val delegate = DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository())
         val fakeBackendRepo = object : KarsysClientRepository by delegate {
             override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
@@ -181,65 +181,24 @@ class KarsysClientViewModelTest {
                     )
                 )
             }
-
-            override suspend fun syncOrderToBackend(
-                profile: CustomerProfile,
-                order: SalesOrder,
-                productBackendIds: Map<String, String>
-            ): Result<SalesOrder> {
-                return if (failSyncWithConflict) {
-                    Result.failure(
-                        KarsysGraphQlException(
-                            message = "Stock insuficiente al sincronizar",
-                            code = "SE-002"
-                        )
-                    )
-                } else {
-                    Result.success(
-                        order.copy(
-                            backendId = "99",
-                            rateSnapshot = "48.20",
-                            status = OrderSyncStatus.RESERVED
-                        )
-                    )
-                }
-            }
         }
 
         val connectivity = MutableStateFlow(true)
         val viewModel = createViewModel(repository = fakeBackendRepo, connectivityFlow = connectivity)
         viewModel.signInWithDemoProfile("particular")
 
-        // Pérdida real de red del dispositivo -> pedido se encola como PENDING_OFFLINE
         connectivity.value = false
         assertTrue(viewModel.uiState.value.isOffline)
-
-        viewModel.addPartToCart("p-elantra-2")
-        viewModel.submitQuickOrder()
-
-        val offlineOrder = viewModel.uiState.value.orders.first()
-        assertEquals(OrderSyncStatus.PENDING_OFFLINE, offlineOrder.status)
-        assertEquals(1, viewModel.uiState.value.ordersAttentionCount)
-
-        // Al recuperar conectividad -> sincronización automática exitosa contra el backend
-        connectivity.value = true
-        assertFalse(viewModel.uiState.value.isOffline)
-        assertEquals(OrderSyncStatus.RESERVED, viewModel.uiState.value.orders.first().status)
-        assertEquals("99", viewModel.uiState.value.orders.first().backendId)
-        assertEquals(0, viewModel.uiState.value.ordersAttentionCount)
-
-        // Si el backend devuelve error real GraphQL al reconectar -> PENDING_CONFLICT [SE-002]
-        failSyncWithConflict = true
-        connectivity.value = false
         viewModel.addPartToCart("p-elantra-2")
         viewModel.submitQuickOrder()
         assertEquals(OrderSyncStatus.PENDING_OFFLINE, viewModel.uiState.value.orders.first().status)
 
+        // Al recuperar conexión se refresca la tasa, pero el pedido sigue pendiente en el dispositivo
         connectivity.value = true
-        val conflicted = viewModel.uiState.value.orders.first()
-        assertEquals(OrderSyncStatus.PENDING_CONFLICT, conflicted.status)
-        assertEquals("SE-002", conflicted.conflictCode)
-        assertTrue(viewModel.uiState.value.ordersAttentionCount > 0)
+        assertFalse(viewModel.uiState.value.isOffline)
+        assertEquals("48.20", viewModel.uiState.value.currentBcvRate)
+        assertEquals(OrderSyncStatus.PENDING_OFFLINE, viewModel.uiState.value.orders.first().status)
+        assertNull(viewModel.uiState.value.orders.first().backendId)
     }
 
     @Test
@@ -316,10 +275,9 @@ class KarsysClientViewModelTest {
         viewModel.openAuthModal()
 
         viewModel.submitRegistration(
-            accountType = AccountType.PARTICULAR,
             name = "Juan Pérez",
             documentId = "V-18456789",
-            emailOrPhone = "juan@correo.com",
+            email = "juan@correo.com",
             password = "1234"
         )
 

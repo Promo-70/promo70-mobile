@@ -64,6 +64,18 @@ class KarsysGraphQlClientErrorsTest {
     }
 
     @Test
+    fun parsesDetailsFieldReasonAndTraceId() = runTest {
+        val ex = executeExpectingError(
+            """{"errors":[{"message":"Este campo es obligatorio.","extensions":{"code":"VAL-001","traceId":"tr-123","details":{"field":"code","reason":"REQUIRED"}}}]}"""
+        )
+        assertEquals("Este campo es obligatorio.", ex.message)
+        assertEquals("VAL-001", ex.code)
+        assertEquals("code", ex.field)
+        assertEquals("REQUIRED", ex.reason)
+        assertEquals("tr-123", ex.traceId)
+    }
+
+    @Test
     fun parsesLockedUntil() = runTest {
         val ex = executeExpectingError(
             """{"errors":[{"message":"Bloqueada","extensions":{"code":"ACCOUNT_LOCKED","lockedUntil":"2026-12-22T18:30:00.000Z"}}]}"""

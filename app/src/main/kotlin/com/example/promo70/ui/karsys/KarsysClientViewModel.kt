@@ -297,16 +297,13 @@ class KarsysClientViewModel(
         }
     }
 
+    /**
+     * Al recuperar conexión refresca catálogo y tasa. Los pedidos siguen pendientes en el
+     * dispositivo hasta que existan los pedidos en línea (GC-05).
+     */
     suspend fun syncPendingOrdersAndRefresh() {
         val currentState = _uiState.value
         if (!currentState.isNetworkConnected) return
-
-        val hasOrdersToSync = !currentState.isGuest && currentState.orders.any {
-            it.status == OrderSyncStatus.PENDING_OFFLINE
-        }
-        if (hasOrdersToSync) {
-            _uiState.update { it.copy(isSyncingOrders = true) }
-        }
 
         val bootstrapResult = repository.fetchRemoteBootstrap()
         val remoteBootstrap = bootstrapResult.getOrNull()
@@ -320,46 +317,7 @@ class KarsysClientViewModel(
                 determinantVariableName = cat.determinantVariableName
             )
         }
-        val backendIdMap = buildProductBackendIdMap(activeParts)
-
-        var syncedCount = 0
-        var conflictDetected = false
         val latestState = _uiState.value
-        val updatedOrders = if (latestState.isGuest || !hasOrdersToSync) {
-            latestState.orders
-        } else {
-            val customer = latestState.customer
-            latestState.orders.map { order ->
-                if (order.status == OrderSyncStatus.PENDING_OFFLINE && customer != null) {
-                    if (remoteAvailable) {
-                        val syncRes = repository.syncOrderToBackend(customer, order, backendIdMap)
-                        syncRes.fold(
-                            onSuccess = { syncedOrder ->
-                                syncedCount += 1
-                                syncedOrder
-                            },
-                            onFailure = { err ->
-                                if (err is KarsysGraphQlException) {
-                                    conflictDetected = true
-                                    order.copy(
-                                        status = OrderSyncStatus.PENDING_CONFLICT,
-                                        conflictCode = err.code ?: DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code,
-                                        conflictReason = err.message
-                                    )
-                                } else {
-                                    order
-                                }
-                            }
-                        )
-                    } else {
-                        order
-                    }
-                } else {
-                    order
-                }
-            }
-        }
-
         val syncTime = if (remoteAvailable) {
             SimpleDateFormat("HH:mm", Locale.US).format(Date())
         } else {
@@ -375,18 +333,8 @@ class KarsysClientViewModel(
                 partsCatalog = activeParts,
                 vehicleCatalog = remoteBootstrap?.vehicleSpecs?.ifEmpty { state.vehicleCatalog } ?: state.vehicleCatalog,
                 backendCategories = mappedCategories ?: state.backendCategories,
-                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: state.currentBcvRate,
-                orders = updatedOrders,
-                activeTab = if (syncedCount > 0 || conflictDetected) KarsysBottomTab.ORDERS else state.activeTab,
-                toastMessage = when {
-                    conflictDetected -> "[${DomainErrorCode.SYNC_STOCK_OR_RATE_CONFLICT.code}] Conflicto al sincronizar pedido con el servidor"
-                    syncedCount > 0 -> "$syncedCount pedido(s) sincronizado(s)"
-                    else -> state.toastMessage
-                }
+                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: state.currentBcvRate
             )
-        }
-        if (syncedCount > 0 || conflictDetected) {
-            persistCurrentCustomerWorkspace()
         }
     }
 
@@ -968,8 +916,7 @@ class KarsysClientViewModel(
             .setScale(2, RoundingMode.HALF_UP)
             .toPlainString()
 
-        val isOffline = current.isOffline
-        val initialOrder = SalesOrder(
+        val finalOrder = SalesOrder(
             sequenceNumber = nextSeq,
             publicId = orderPublicId,
             label = orderLabel,
@@ -979,32 +926,12 @@ class KarsysClientViewModel(
             itemsSummary = itemsSummary,
             totalUsd = totalUsd,
             rateSnapshot = current.currentBcvRate,
-            status = if (isOffline) OrderSyncStatus.PENDING_OFFLINE else OrderSyncStatus.RESERVED,
+            status = OrderSyncStatus.PENDING_OFFLINE,
             orderNumber = orderNumber,
             deliveryAddress = current.deliveryAddress.trim(),
             totalVes = totalVes,
             lines = current.cartItems
         )
-
-        val finalOrder = if (!isOffline && current.serverReachable == true) {
-            val backendIdMap = buildProductBackendIdMap(current.partsCatalog)
-            val syncRes = repository.syncOrderToBackend(customer, initialOrder, backendIdMap)
-            syncRes.fold(
-                onSuccess = { synced -> synced },
-                onFailure = { err ->
-                    when (err) {
-                        is KarsysGraphQlException -> initialOrder.copy(
-                            status = OrderSyncStatus.PENDING_CONFLICT,
-                            conflictCode = err.code ?: DomainErrorCode.BACKEND_REQUEST_FAILED.code,
-                            conflictReason = err.message
-                        )
-                        else -> initialOrder.copy(status = OrderSyncStatus.PENDING_OFFLINE)
-                    }
-                }
-            )
-        } else {
-            initialOrder
-        }
 
         val newRepeat = RepeatPurchaseRecord(
             id = "rep-${orderPublicId.takeLast(8)}",
@@ -1013,11 +940,7 @@ class KarsysClientViewModel(
             items = current.cartItems
         )
 
-        val toast = when (finalOrder.status) {
-            OrderSyncStatus.PENDING_OFFLINE -> "$orderLabel guardado como pendiente"
-            OrderSyncStatus.PENDING_CONFLICT -> "[${finalOrder.conflictCode}] ${finalOrder.conflictReason}"
-            else -> "¡Compra confirmada! ${finalOrder.label} reservado"
-        }
+        val toast = "$orderLabel guardado como pendiente"
 
         _uiState.update { state ->
             state.copy(
@@ -1040,11 +963,7 @@ class KarsysClientViewModel(
     }
 
     fun confirmOrderCancellation(sequenceNumber: Int, reason: String) {
-        val targetOrder = _uiState.value.orders.firstOrNull { it.sequenceNumber == sequenceNumber }
         viewModelScope.launch {
-            if (targetOrder != null && !_uiState.value.isOffline && _uiState.value.serverReachable == true) {
-                repository.cancelRemoteOrder(targetOrder, reason)
-            }
             _uiState.update { state ->
                 val updated = state.orders.map { order ->
                     if (order.sequenceNumber == sequenceNumber) {
@@ -1154,11 +1073,14 @@ class KarsysClientViewModel(
         }
     }
 
+    /**
+     * Registra la cuenta. No abre sesión: el backend exige confirmar el correo antes de iniciar
+     * sesión, así que se muestra el aviso de verificación.
+     */
     fun submitRegistration(
-        accountType: AccountType,
         name: String,
         documentId: String,
-        emailOrPhone: String,
+        email: String,
         password: String,
         username: String = ""
     ) {
@@ -1168,30 +1090,29 @@ class KarsysClientViewModel(
             }
             return
         }
-        if (name.isBlank() || documentId.isBlank() || emailOrPhone.isBlank() || password.trim().length < 8) {
+        if (name.isBlank() || documentId.isBlank() || email.isBlank() || password.trim().length < 8) {
             _uiState.update {
                 it.copy(authErrorMessage = DomainErrorCode.INVALID_REGISTRATION_FIELDS.formatWithDetail())
             }
             return
         }
 
-        val pendingAction = (_uiState.value.activeModal as? KarsysActiveModal.Auth)?.pendingAction
         viewModelScope.launch {
             try {
-                val (profile, workspace) = repository.registerAccount(
+                val outcome = repository.registerAccount(
                     name = name,
                     documentId = documentId,
-                    emailOrPhone = emailOrPhone,
-                    accountType = accountType,
+                    email = email,
                     password = password,
                     username = username
                 )
-                completeAuthenticationFlow(
-                    profile = profile,
-                    workspace = workspace,
-                    pendingAction = pendingAction,
-                    isNewAccount = true
-                )
+                _uiState.update {
+                    it.copy(
+                        authErrorMessage = null,
+                        authNotice = AuthNotice.VerificationPending(outcome.email, outcome.verificationSent),
+                        activeModal = KarsysActiveModal.Auth(initialTab = AuthSheetTab.LOGIN)
+                    )
+                }
             } catch (err: Exception) {
                 _uiState.update {
                     it.copy(authErrorMessage = formatAuthException(err))
@@ -1414,17 +1335,6 @@ class KarsysClientViewModel(
                 )
             } else {
                 item
-            }
-        }
-    }
-
-    private fun buildProductBackendIdMap(catalog: List<PartItem>): Map<String, String> {
-        return buildMap {
-            catalog.forEach { part ->
-                if (!part.backendId.isNullOrBlank()) {
-                    put(part.id, part.backendId)
-                    put(part.publicId, part.backendId)
-                }
             }
         }
     }

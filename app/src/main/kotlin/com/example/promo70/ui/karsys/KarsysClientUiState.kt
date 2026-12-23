@@ -45,6 +45,17 @@ enum class AuthSheetTab {
 }
 
 /**
+ * Aviso informativo del flujo de autenticación que no es un error.
+ */
+sealed interface AuthNotice {
+    /** La cuenta existe pero falta confirmar el correo con el enlace enviado. */
+    data class VerificationPending(val email: String, val verificationSent: Boolean) : AuthNotice
+
+    /** Se pidió el enlace para restablecer la contraseña. */
+    data class PasswordResetSent(val email: String) : AuthNotice
+}
+
+/**
  * Fase interna del modal multimodal del asistente IA.
  */
 enum class AssistantStage {
@@ -153,6 +164,7 @@ data class KarsysClientUiState(
     val deliveryAddress: String = "",
     val activeModal: KarsysActiveModal = KarsysActiveModal.None,
     val authErrorMessage: String? = null,
+    val authNotice: AuthNotice? = null,
     val addVehicleVariantError: String? = null,
     val toastMessage: String? = null
 ) {
