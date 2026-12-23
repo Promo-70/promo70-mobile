@@ -15,6 +15,7 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.Quote
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
@@ -36,7 +37,8 @@ enum class KarsysBottomTab(val label: String) {
 enum class PendingAuthAction {
     CHECKOUT,
     SAVE_FILTER_VEHICLE,
-    ADD_NEW_VEHICLE
+    ADD_NEW_VEHICLE,
+    REQUEST_QUOTE
 }
 
 /**
@@ -108,6 +110,16 @@ data class VehicleSelectorState(
 )
 
 /** Precio del cliente para el detalle abierto. */
+/** Lista y acciones de "Mis cotizaciones". */
+data class QuotesState(
+    val quotes: List<Quote> = emptyList(),
+    val updatedAtLabel: String? = null,
+    val fromCache: Boolean = false,
+    val isLoading: Boolean = false,
+    val busyQuoteId: String? = null,
+    val requoteOfferFor: String? = null
+)
+
 data class PartPriceState(
     val partId: String,
     val quantity: Int = 1,
@@ -153,6 +165,8 @@ sealed interface KarsysActiveModal {
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
     data object ServerConfig : KarsysActiveModal
     data class PartDetail(val partId: String) : KarsysActiveModal
+    data object Quotes : KarsysActiveModal
+    data class QuoteDetail(val publicId: String) : KarsysActiveModal
 }
 
 /**
@@ -211,7 +225,11 @@ data class KarsysClientUiState(
     val toastMessage: String? = null,
     val permissions: PermissionSet = PermissionSet.NONE,
     val profileUpdatedAtLabel: String? = null,
-    val profileForm: ProfileFormState? = null
+    val profileForm: ProfileFormState? = null,
+    val quotesEnabled: Boolean = BuildConfig.FEATURE_QUOTES,
+    val quotesState: QuotesState = QuotesState(),
+    val pendingQuotePublicId: String? = null,
+    val pendingQuotePartId: String? = null
 ) {
     val isOffline: Boolean
         get() = !isNetworkConnected

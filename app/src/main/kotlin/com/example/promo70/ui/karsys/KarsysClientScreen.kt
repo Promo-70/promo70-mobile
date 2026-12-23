@@ -68,6 +68,8 @@ import androidx.compose.foundation.BorderStroke
 import com.example.promo70.ui.karsys.components.OrdersTabContent
 import com.example.promo70.ui.karsys.components.PartCatalogCard
 import com.example.promo70.ui.karsys.components.PartDetailModalSheet
+import com.example.promo70.ui.karsys.components.QuoteDetailModalSheet
+import com.example.promo70.ui.karsys.components.QuotesModalSheet
 import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
 import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
@@ -170,6 +172,11 @@ fun KarsysClientScreen(
         onSelectVariantPromptOption = viewModel::resolveVehicleSearchVariantPrompt,
         onDeliveryAddressChange = viewModel::updateDeliveryAddress,
         onRequestQuote = viewModel::requestQuoteForPart,
+        onOpenQuotes = viewModel::openQuotes,
+        onOpenQuoteDetail = viewModel::openQuoteDetail,
+        onConvertQuote = viewModel::convertQuote,
+        onRequoteQuote = viewModel::requoteQuote,
+        onDismissRequoteOffer = viewModel::dismissRequoteOffer,
         onClearAllFilters = viewModel::clearAllFilters,
         onOpenPartDetail = viewModel::openPartDetailModal,
         onUpdatePartPriceQuantity = viewModel::updatePartPriceQuantity,
@@ -260,6 +267,11 @@ fun KarsysClientScreenContent(
     onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
     onSaveProfile: () -> Unit = {},
     onCancelProfileEdit: () -> Unit = {},
+    onOpenQuotes: () -> Unit = {},
+    onOpenQuoteDetail: (String) -> Unit = {},
+    onConvertQuote: (String) -> Unit = {},
+    onRequoteQuote: (String) -> Unit = {},
+    onDismissRequoteOffer: () -> Unit = {},
     presentationMode: Boolean = true
 ) {
     Scaffold(
@@ -423,6 +435,8 @@ fun KarsysClientScreenContent(
                     activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
                     onSelectVehicle = onOpenVehiclePicker,
                     onDismiss = onCloseModal,
+                    quotesEnabled = uiState.quotesEnabled,
+                    onRequestQuote = { onRequestQuote(part.id) }
                 )
             }
         }
@@ -476,7 +490,8 @@ fun KarsysClientScreenContent(
                     onStartProfileEdit = onStartProfileEdit,
                     onProfileFormChange = onProfileFormChange,
                     onSaveProfile = onSaveProfile,
-                    onCancelProfileEdit = onCancelProfileEdit
+                    onCancelProfileEdit = onCancelProfileEdit,
+                    onOpenQuotes = onOpenQuotes
                 )
             }
         }
@@ -498,6 +513,31 @@ fun KarsysClientScreenContent(
                     sequenceNumber = modal.sequenceNumber,
                     onDismiss = onCloseModal,
                     onConfirmCancel = onConfirmCancelOrder
+                )
+            }
+        }
+        KarsysActiveModal.Quotes -> {
+            if (!presentationMode) {
+                QuotesModalSheet(
+                    quotesState = uiState.quotesState,
+                    isOffline = uiState.isOffline,
+                    onDismiss = onCloseModal,
+                    onOpenQuote = onOpenQuoteDetail,
+                    onConvert = onConvertQuote,
+                    onRequote = onRequoteQuote,
+                    onDismissRequote = onDismissRequoteOffer
+                )
+            }
+        }
+        is KarsysActiveModal.QuoteDetail -> {
+            if (!presentationMode) {
+                QuoteDetailModalSheet(
+                    quote = uiState.quotesState.quotes.firstOrNull { it.publicId == modal.publicId },
+                    isOffline = uiState.isOffline,
+                    busy = uiState.quotesState.busyQuoteId == modal.publicId,
+                    onDismiss = onCloseModal,
+                    onConvert = onConvertQuote,
+                    onRequote = onRequoteQuote
                 )
             }
         }

@@ -27,7 +27,10 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.ProfileSnapshot
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
+import com.example.promo70.data.remote.quotes.QuoteLineRequest
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.Quote
+import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
@@ -64,13 +67,15 @@ class KarsysClientViewModel(
     private val connectivityFlow: Flow<Boolean>? = null,
     private val assistantAnalyzeDelayMillis: Long = DEFAULT_ASSISTANT_ANALYZE_MILLIS,
     private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
-    private val timeZone: TimeZone = TimeZone.getDefault()
+    private val timeZone: TimeZone = TimeZone.getDefault(),
+    private val quotesEnabled: Boolean = com.example.promo70.BuildConfig.FEATURE_QUOTES
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         KarsysClientUiState(
             partsCatalog = repository.getPartsCatalog(),
-            vehicleCatalog = repository.getVehicleCatalog()
+            vehicleCatalog = repository.getVehicleCatalog(),
+            quotesEnabled = quotesEnabled
         )
     )
     val uiState: StateFlow<KarsysClientUiState> = _uiState.asStateFlow()
@@ -895,11 +900,207 @@ class KarsysClientViewModel(
 
     fun requestQuoteForPart(partId: String) {
         val part = findPartByIdInState(partId) ?: return
+        if (!quotesEnabled) {
+            _uiState.update { it.copy(toastMessage = "Cotizaciones disponibles próximamente") }
+            return
+        }
+        if (_uiState.value.isOffline) {
+            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            return
+        }
+        if (_uiState.value.isGuest) {
+            val publicId = _uiState.value.pendingQuotePublicId ?: UuidV7Generator.generate()
+            _uiState.update {
+                it.copy(
+                    pendingQuotePublicId = publicId,
+                    pendingQuotePartId = partId
+                )
+            }
+            openAuthModal(pendingAction = PendingAuthAction.REQUEST_QUOTE)
+            return
+        }
+        submitQuoteRequest(part, partId)
+    }
+
+    fun openQuotes() {
+        if (!quotesEnabled) return
         _uiState.update {
             it.copy(
-                toastMessage = "Solicitud de cotización registrada para ${part.name} (${part.oemCode})"
+                activeModal = KarsysActiveModal.Quotes,
+                quotesState = it.quotesState.copy(isLoading = true)
             )
         }
+        viewModelScope.launch { refreshQuotesIntoState() }
+    }
+
+    fun openQuoteDetail(publicId: String) {
+        _uiState.update { it.copy(activeModal = KarsysActiveModal.QuoteDetail(publicId)) }
+        viewModelScope.launch {
+            repository.loadQuote(publicId).onSuccess { quote ->
+                _uiState.update { state ->
+                    state.copy(quotesState = state.quotesState.copy(quotes = upsertQuote(state.quotesState.quotes, quote)))
+                }
+            }
+        }
+    }
+
+    fun convertQuote(publicId: String) {
+        if (!quotesEnabled) return
+        if (_uiState.value.isOffline) {
+            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            return
+        }
+        _uiState.update { it.copy(quotesState = it.quotesState.copy(busyQuoteId = publicId)) }
+        viewModelScope.launch {
+            val result = repository.convertQuote(publicId)
+            val error = result.exceptionOrNull()
+            if (error is KarsysGraphQlException && error.requote) {
+                _uiState.update {
+                    it.copy(
+                        quotesState = it.quotesState.copy(
+                            busyQuoteId = null,
+                            requoteOfferFor = publicId
+                        )
+                    )
+                }
+                return@launch
+            }
+            result.fold(
+                onSuccess = { quote ->
+                    _uiState.update { state ->
+                        state.copy(
+                            quotesState = state.quotesState.copy(
+                                quotes = upsertQuote(state.quotesState.quotes, quote),
+                                busyQuoteId = null,
+                                requoteOfferFor = null
+                            ),
+                            toastMessage = "Cotización ${quote.orderNumber} confirmada como pedido."
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update {
+                        it.copy(
+                            quotesState = it.quotesState.copy(busyQuoteId = null),
+                            toastMessage = failure.message ?: "No se pudo convertir la cotización."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun requoteQuote(publicId: String) {
+        if (!quotesEnabled) return
+        if (_uiState.value.isOffline) {
+            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            return
+        }
+        _uiState.update { it.copy(quotesState = it.quotesState.copy(busyQuoteId = publicId)) }
+        viewModelScope.launch {
+            repository.requote(publicId).fold(
+                onSuccess = { quote ->
+                    _uiState.update { state ->
+                        state.copy(
+                            quotesState = state.quotesState.copy(
+                                quotes = listOf(quote) + state.quotesState.quotes.filterNot { it.publicId == quote.publicId },
+                                busyQuoteId = null,
+                                requoteOfferFor = null
+                            ),
+                            activeModal = KarsysActiveModal.Quotes,
+                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}."
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update {
+                        it.copy(
+                            quotesState = it.quotesState.copy(busyQuoteId = null),
+                            toastMessage = failure.message ?: "No se pudo recotizar."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissRequoteOffer() {
+        _uiState.update { it.copy(quotesState = it.quotesState.copy(requoteOfferFor = null)) }
+    }
+
+    private fun submitQuoteRequest(part: PartItem, partId: String) {
+        val quantity = _uiState.value.partPrice?.takeIf { it.partId == partId }?.quantity ?: 1
+        val publicId = _uiState.value.pendingQuotePublicId ?: UuidV7Generator.generate()
+        _uiState.update { it.copy(pendingQuotePublicId = publicId, pendingQuotePartId = partId) }
+        viewModelScope.launch {
+            val productId = part.publicId.ifBlank { part.id }
+            repository.requestQuote(publicId, listOf(QuoteLineRequest(productId, quantity))).fold(
+                onSuccess = { quote ->
+                    _uiState.update { state ->
+                        state.copy(
+                            pendingQuotePublicId = null,
+                            pendingQuotePartId = null,
+                            quotesState = state.quotesState.copy(
+                                quotes = listOf(quote) + state.quotesState.quotes.filterNot { it.publicId == quote.publicId }
+                            ),
+                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}."
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    val keepId = failure is KarsysNetworkException
+                    _uiState.update {
+                        it.copy(
+                            pendingQuotePublicId = if (keepId) publicId else null,
+                            pendingQuotePartId = if (keepId) partId else null,
+                            toastMessage = failure.message ?: "No se pudo solicitar la cotización."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private suspend fun refreshQuotesIntoState() {
+        repository.loadMyQuotes().fold(
+            onSuccess = { snapshot ->
+                _uiState.update {
+                    it.copy(
+                        quotesState = it.quotesState.copy(
+                            quotes = snapshot.quotes,
+                            updatedAtLabel = formatProfileUpdatedAt(snapshot.updatedAtEpochMillis),
+                            fromCache = snapshot.fromCache,
+                            isLoading = false
+                        )
+                    )
+                }
+            },
+            onFailure = { failure ->
+                _uiState.update {
+                    it.copy(
+                        quotesState = it.quotesState.copy(isLoading = false),
+                        toastMessage = failure.message ?: "No se pudieron cargar las cotizaciones."
+                    )
+                }
+            }
+        )
+    }
+
+    private fun upsertQuote(quotes: List<Quote>, quote: Quote): List<Quote> {
+        val index = quotes.indexOfFirst { it.publicId == quote.publicId }
+        return if (index < 0) listOf(quote) + quotes else quotes.toMutableList().also { it[index] = quote }
+    }
+
+    private fun formatQuoteValidUntil(raw: String?): String {
+        if (raw.isNullOrBlank()) return "sin fecha"
+        return runCatching {
+            val parsed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(raw.take(19))
+            SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).apply {
+                this.timeZone = timeZone
+            }.format(parsed!!)
+        }.getOrDefault(raw)
     }
 
     fun addPartToCart(partId: String) {
@@ -1313,6 +1514,12 @@ class KarsysClientViewModel(
                         activeModal = KarsysActiveModal.AddVehicle,
                         toastMessage = "Hola, ${profile.name}"
                     )
+                }
+            }
+            PendingAuthAction.REQUEST_QUOTE -> {
+                val partId = _uiState.value.pendingQuotePartId
+                if (partId != null) {
+                    requestQuoteForPart(partId)
                 }
             }
             PendingAuthAction.CHECKOUT -> {

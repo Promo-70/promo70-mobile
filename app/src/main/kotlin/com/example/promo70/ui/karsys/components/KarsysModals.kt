@@ -153,7 +153,7 @@ fun SyncOrdersDialogOverlay() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KarsysSheetContainer(
+internal fun KarsysSheetContainer(
     title: String,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
@@ -952,6 +952,16 @@ fun AuthModalSheet(
                     titleColor = KarsysTurquoise
                 )
             }
+            PendingAuthAction.REQUEST_QUOTE -> {
+                OrderInfoNoteBox(
+                    title = "Cotización:",
+                    text = "Inicia sesión para solicitar la cotización. Los precios los pone el servidor.",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
             PendingAuthAction.SAVE_FILTER_VEHICLE,
             PendingAuthAction.ADD_NEW_VEHICLE -> {
                 OrderInfoNoteBox(
@@ -1334,7 +1344,8 @@ fun AccountProfileModalSheet(
     onStartProfileEdit: () -> Unit = {},
     onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
     onSaveProfile: () -> Unit = {},
-    onCancelProfileEdit: () -> Unit = {}
+    onCancelProfileEdit: () -> Unit = {},
+    onOpenQuotes: () -> Unit = {}
 ) {
     val customer = uiState.customer ?: return
     val form = uiState.profileForm
@@ -1482,6 +1493,16 @@ fun AccountProfileModalSheet(
                 )
             ) {
                 Text("Cerrar sesión", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (uiState.quotesEnabled) {
+            OutlinedButton(
+                onClick = onOpenQuotes,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Mis cotizaciones", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -2459,7 +2480,9 @@ fun PartDetailModalSheet(
     compatibilityStatus: PartCompatibilityStatus,
     activeVehicleLabel: String?,
     onSelectVehicle: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    quotesEnabled: Boolean = false,
+    onRequestQuote: () -> Unit = {}
 ) {
     KarsysSheetContainer(
         title = "Detalle del repuesto",
@@ -2708,6 +2731,12 @@ fun PartDetailModalSheet(
                 }
             }
         }
+
+        QuoteRequestButton(
+            quotesEnabled = quotesEnabled,
+            isOffline = isOffline,
+            onRequestQuote = onRequestQuote
+        )
     }
 }
 

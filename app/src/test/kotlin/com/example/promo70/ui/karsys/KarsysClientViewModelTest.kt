@@ -2,7 +2,12 @@ package com.example.promo70.ui.karsys
 
 import com.example.promo70.model.RateSnapshot
 import com.example.promo70.data.remote.KarsysGraphQlException
+import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
+import com.example.promo70.data.remote.quotes.QuoteLineRequest
+import com.example.promo70.model.Quote
+import com.example.promo70.model.QuoteStatus
+import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.data.repository.BackendBootstrapData
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.InMemorySessionRepository
@@ -60,13 +65,15 @@ class KarsysClientViewModelTest {
     private fun createViewModel(
         sessionRepository: InMemorySessionRepository = InMemorySessionRepository(),
         repository: KarsysClientRepository = DefaultKarsysClientRepository(sessionRepository = sessionRepository),
-        connectivityFlow: MutableStateFlow<Boolean>? = null
+        connectivityFlow: MutableStateFlow<Boolean>? = null,
+        quotesEnabled: Boolean = false
     ): KarsysClientViewModel {
         return KarsysClientViewModel(
             repository = repository,
             connectivityFlow = connectivityFlow,
             assistantAnalyzeDelayMillis = 0L,
-            searchDebounceMillis = 0L
+            searchDebounceMillis = 0L,
+            quotesEnabled = quotesEnabled
         )
     }
 
@@ -328,7 +335,7 @@ class KarsysClientViewModelTest {
             quoteRequired = true
         )
         viewModel.requestQuoteForPart("p-aveo-1")
-        assertTrue(viewModel.uiState.value.toastMessage.orEmpty().contains("cotización"))
+        assertTrue(viewModel.uiState.value.toastMessage.orEmpty().contains("próximamente"))
 
         // Verificar que quoteRequired = true en un ítem en catálogo no agrega al carrito
         assertFalse(quotePart.priceUsd != "0.00" && !quotePart.quoteRequired)
@@ -844,5 +851,165 @@ class KarsysClientViewModelTest {
         viewModel.saveActiveQuickFilterToVehicles()
 
         assertEquals(before + 1, viewModel.uiState.value.savedVehicles.size)
+    }
+
+    @Test
+    fun requestQuote_guest_opensAuthWithPendingAction() = runTest {
+        val repo = FakeQuotesRepository()
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+
+        val modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Auth
+        assertEquals(PendingAuthAction.REQUEST_QUOTE, modal.pendingAction)
+        assertEquals(0, repo.requestCalls)
+    }
+
+    @Test
+    fun requestQuote_usesSelectedQuantity() = runTest {
+        val repo = FakeQuotesRepository()
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        viewModel.openPartDetailModal("p-aveo-1")
+        viewModel.updatePartPriceQuantity(1)
+        viewModel.updatePartPriceQuantity(1)
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+
+        assertEquals(3, viewModel.uiState.value.partPrice?.quantity)
+        assertEquals(QuoteLineRequest("01939f00-0001-7000-8000-000000000101", 3), repo.lastLines?.single())
+    }
+
+    @Test
+    fun requestQuote_networkRetryReusesPublicId() = runTest {
+        val repo = FakeQuotesRepository().apply { failNextRequestWithNetwork = true }
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+        viewModel.requestQuoteForPart("p-aveo-1")
+
+        assertEquals(2, repo.requestedPublicIds.size)
+        assertEquals(repo.requestedPublicIds[0], repo.requestedPublicIds[1])
+        assertTrue(UuidV7Generator.isValidUuidV7(repo.requestedPublicIds[0]))
+    }
+
+    @Test
+    fun convertExpired_offersRequote() = runTest {
+        val repo = FakeQuotesRepository().apply {
+            quotes = listOf(sampleQuote("q-old", QuoteStatus.EXPIRED))
+            convertError = KarsysGraphQlException(
+                message = "La cotización venció.",
+                code = "CONFLICT",
+                requote = true
+            )
+            requoted = sampleQuote("q-new", QuoteStatus.ACTIVE)
+        }
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        viewModel.openQuotes()
+
+        viewModel.convertQuote("q-old")
+
+        assertEquals("q-old", viewModel.uiState.value.quotesState.requoteOfferFor)
+        viewModel.requoteQuote("q-old")
+        assertEquals("q-new", viewModel.uiState.value.quotesState.quotes.first().publicId)
+        assertNull(viewModel.uiState.value.quotesState.requoteOfferFor)
+    }
+
+    @Test
+    fun offline_disablesQuoteActions() = runTest {
+        val connectivity = MutableStateFlow(true)
+        val repo = FakeQuotesRepository()
+        val viewModel = createViewModel(
+            repository = repo,
+            connectivityFlow = connectivity,
+            quotesEnabled = true
+        )
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        connectivity.value = false
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+        viewModel.convertQuote("q-old")
+        viewModel.requoteQuote("q-old")
+
+        assertTrue(viewModel.uiState.value.isOffline)
+        assertEquals(0, repo.requestCalls)
+        assertEquals(0, repo.convertCalls)
+        assertEquals(0, repo.requoteCalls)
+        assertTrue(viewModel.uiState.value.toastMessage.orEmpty().contains("Requiere conexión"))
+    }
+
+    @Test
+    fun quotesDisabled_showsComingSoon() = runTest {
+        val repo = FakeQuotesRepository()
+        val viewModel = createViewModel(repository = repo, quotesEnabled = false)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+
+        assertEquals(0, repo.requestCalls)
+        assertFalse(viewModel.uiState.value.quotesEnabled)
+        assertTrue(viewModel.uiState.value.toastMessage.orEmpty().contains("próximamente"))
+    }
+
+    private fun sampleQuote(publicId: String, status: QuoteStatus) = Quote(
+        publicId = publicId,
+        orderNumber = "COT-1001",
+        status = status,
+        validUntil = "2026-12-30T16:00:00.000Z",
+        confirmedAt = null,
+        exchangeRateVes = "948.966400",
+        totalUsd = "64.00",
+        totalVes = "60733.85",
+        lines = emptyList()
+    )
+
+    private inner class FakeQuotesRepository : KarsysClientRepository by FakeProfileRepository(
+        profile = sampleProfile,
+        snapshot = ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false)
+    ) {
+        var quotes: List<Quote> = emptyList()
+        var requestCalls = 0
+        var convertCalls = 0
+        var requoteCalls = 0
+        var lastLines: List<QuoteLineRequest>? = null
+        val requestedPublicIds = mutableListOf<String>()
+        var failNextRequestWithNetwork = false
+        var convertError: Exception? = null
+        var requoted: Quote? = null
+
+        override suspend fun requestQuote(
+            publicId: String,
+            lines: List<QuoteLineRequest>
+        ): Result<Quote> {
+            requestCalls += 1
+            requestedPublicIds += publicId
+            lastLines = lines
+            if (failNextRequestWithNetwork) {
+                failNextRequestWithNetwork = false
+                return Result.failure(KarsysNetworkException("Sin respuesta del servidor."))
+            }
+            val quote = sampleQuote(publicId, QuoteStatus.ACTIVE)
+            quotes = listOf(quote) + quotes
+            return Result.success(quote)
+        }
+
+        override suspend fun loadMyQuotes(): Result<QuotesSnapshot> {
+            return Result.success(QuotesSnapshot(quotes, 1L, fromCache = false))
+        }
+
+        override suspend fun convertQuote(publicId: String): Result<Quote> {
+            convertCalls += 1
+            convertError?.let { return Result.failure(it) }
+            return Result.success(sampleQuote(publicId, QuoteStatus.CONFIRMED))
+        }
+
+        override suspend fun requote(publicId: String): Result<Quote> {
+            requoteCalls += 1
+            val created = requoted ?: sampleQuote("q-new", QuoteStatus.ACTIVE)
+            quotes = listOf(created) + quotes.filterNot { it.publicId == publicId }
+            return Result.success(created)
+        }
     }
 }
