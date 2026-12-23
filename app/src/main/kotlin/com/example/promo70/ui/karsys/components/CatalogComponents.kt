@@ -380,10 +380,9 @@ fun UnifiedSearchAndAssistantHub(
             }
 
             if (showAssistantControls) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -421,6 +420,19 @@ fun UnifiedSearchAndAssistantHub(
                             enabled = !isOffline,
                             onClick = { onOpenAssistant(AssistantInputMode.PHOTO) },
                             icon = { tint -> CameraVectorIcon(tint = tint, size = 13.dp) }
+                        )
+                        AssistantActionButton(
+                            label = "Describir",
+                            enabled = !isOffline,
+                            onClick = { onOpenAssistant(AssistantInputMode.TEXT) },
+                            icon = { tint ->
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         )
                     }
                 }
@@ -582,7 +594,7 @@ fun VariantPromptBanner(
 @Composable
 fun PartCatalogCard(
     part: PartItem,
-    bcvRate: String,
+    bcvRate: String?,
     isOffline: Boolean,
     confirmedVariant: String,
     cartEntryIndex: Int,
@@ -622,6 +634,7 @@ fun PartCatalogCard(
         PartCompatibilityStatus.COMPATIBLE_DIRECT,
         PartCompatibilityStatus.COMPATIBLE_ENGINE,
         PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> KarsysBorderPrimary
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED,
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> KarsysBorderHairline
     }
 
@@ -865,12 +878,14 @@ fun PartCatalogCard(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = KarsysBlack
                             )
-                            Text(
-                                text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = KarsysTextSecondary
-                            )
+                            if (bcvRate != null) {
+                                Text(
+                                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KarsysTextSecondary
+                                )
+                            }
                         }
 
                         if (!showCartActions) {
@@ -931,6 +946,7 @@ fun CompatibilityStatusBanner(
         PartCompatibilityStatus.COMPATIBLE_ENGINE -> "Compatible (por motor) con $activeVehicleLabel"
         PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> "Compatible universal · Aplica a $activeVehicleLabel"
         PartCompatibilityStatus.NOT_COMPATIBLE -> "No compatible con $activeVehicleLabel"
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED -> "Sugerencia: verifica la compatibilidad con $activeVehicleLabel"
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> ""
     }
 
@@ -947,6 +963,8 @@ fun CompatibilityStatusBanner(
             } else {
                 "Esta pieza no corresponde al año o variante seleccionados"
             }
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED ->
+            "El asistente propone esta pieza; confirma la aplicación antes de comprar"
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> ""
     }
 

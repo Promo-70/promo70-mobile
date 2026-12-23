@@ -1,8 +1,11 @@
 package com.example.promo70.ui.karsys
 
 import com.example.promo70.BuildConfig
+import com.example.promo70.data.remote.catalog.ProductPriceDto
+import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.model.ActiveVehicleFilter
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
@@ -12,6 +15,7 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.Quote
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
@@ -33,7 +37,8 @@ enum class KarsysBottomTab(val label: String) {
 enum class PendingAuthAction {
     CHECKOUT,
     SAVE_FILTER_VEHICLE,
-    ADD_NEW_VEHICLE
+    ADD_NEW_VEHICLE,
+    REQUEST_QUOTE
 }
 
 /**
@@ -41,7 +46,19 @@ enum class PendingAuthAction {
  */
 enum class AuthSheetTab {
     LOGIN,
-    REGISTER
+    REGISTER,
+    FORGOT_PASSWORD
+}
+
+/**
+ * Aviso informativo del flujo de autenticación que no es un error.
+ */
+sealed interface AuthNotice {
+    /** La cuenta existe pero falta confirmar el correo con el enlace enviado. */
+    data class VerificationPending(val email: String, val verificationSent: Boolean) : AuthNotice
+
+    /** Se pidió el enlace para restablecer la contraseña. */
+    data class PasswordResetSent(val email: String) : AuthNotice
 }
 
 /**
@@ -81,6 +98,36 @@ data class BackendCategoryRef(
     val determinantVariableName: String? = null
 )
 
+/** Selector en cascada marca → modelo → año contra las queries públicas. */
+data class VehicleSelectorState(
+    val brands: List<VehicleOptionDto> = emptyList(),
+    val models: List<VehicleOptionDto> = emptyList(),
+    val years: List<Int> = emptyList(),
+    val selectedBrand: VehicleOptionDto? = null,
+    val selectedModel: VehicleOptionDto? = null,
+    val selectedYear: Int? = null,
+    val isLoading: Boolean = false
+)
+
+/** Precio del cliente para el detalle abierto. */
+/** Lista y acciones de "Mis cotizaciones". */
+data class QuotesState(
+    val quotes: List<Quote> = emptyList(),
+    val updatedAtLabel: String? = null,
+    val fromCache: Boolean = false,
+    val isLoading: Boolean = false,
+    val busyQuoteId: String? = null,
+    val requoteOfferFor: String? = null
+)
+
+data class PartPriceState(
+    val partId: String,
+    val quantity: Int = 1,
+    val price: ProductPriceDto? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
 /**
  * Resultado de evaluación de compatibilidad de un repuesto frente al vehículo filtrado.
  */
@@ -89,7 +136,8 @@ enum class PartCompatibilityStatus {
     COMPATIBLE_DIRECT,
     COMPATIBLE_ENGINE,
     COMPATIBLE_UNIVERSAL,
-    NOT_COMPATIBLE;
+    NOT_COMPATIBLE,
+    COMPATIBILITY_UNVERIFIED;
 
     val isCompatible: Boolean
         get() = this == COMPATIBLE_DIRECT ||
@@ -113,12 +161,30 @@ sealed interface KarsysActiveModal {
     data class Assistant(
         val mode: AssistantInputMode,
         val stage: AssistantStage = AssistantStage.CAPTURING,
-        val response: AssistantQueryResponse? = null
+        val response: AssistantQueryResponse? = null,
+        val draftText: String = "",
+        val validationError: String? = null,
+        val confirmedProductId: String? = null
     ) : KarsysActiveModal
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
     data object ServerConfig : KarsysActiveModal
     data class PartDetail(val partId: String) : KarsysActiveModal
+    data object Quotes : KarsysActiveModal
+    data class QuoteDetail(val publicId: String) : KarsysActiveModal
 }
+
+/**
+ * Formulario de edición de la ficha de partner (`updateMyPartner`).
+ */
+data class ProfileFormState(
+    val taxId: String,
+    val name: String,
+    val contactEmail: String,
+    val phone: String,
+    val address: String,
+    val isSaving: Boolean = false,
+    val fieldErrors: Map<String, String> = emptyMap()
+)
 
 /**
  * Estado inmutable de la interfaz de usuario para el flujo de clientes de Karsys Motriz (UDF).
@@ -132,7 +198,12 @@ data class KarsysClientUiState(
     val serverReachable: Boolean? = null,
     val lastSyncedAtLabel: String? = null,
     val activeTab: KarsysBottomTab = KarsysBottomTab.CATALOG,
-    val currentBcvRate: String = BimonetaryCalculator.RATE_BCV_BASE,
+    val currentBcvRate: String? = BimonetaryCalculator.RATE_BCV_BASE,
+    val rateEffectiveDateLabel: String? = null,
+    val rateFromCache: Boolean = false,
+    val catalogAvailable: Boolean = true,
+    val vehicleSelector: VehicleSelectorState = VehicleSelectorState(),
+    val partPrice: PartPriceState? = null,
     val customer: CustomerProfile? = null,
     val savedVehicles: List<SavedVehicle> = emptyList(),
     val repeatHistory: List<RepeatPurchaseRecord> = emptyList(),
@@ -142,6 +213,7 @@ data class KarsysClientUiState(
     val backendCategories: List<BackendCategoryRef> = emptyList(),
     val vehicleSearchParts: List<PartItem>? = null,
     val remoteCodeSearchParts: List<PartItem>? = null,
+    val assistantParts: List<PartItem> = emptyList(),
     val pendingVariantPrompt: VariantPromptState? = null,
     val activeVehicleFilter: ActiveVehicleFilter? = null,
     val activeCategory: PartCategory = PartCategory.ALL,
@@ -153,8 +225,16 @@ data class KarsysClientUiState(
     val deliveryAddress: String = "",
     val activeModal: KarsysActiveModal = KarsysActiveModal.None,
     val authErrorMessage: String? = null,
+    val authNotice: AuthNotice? = null,
     val addVehicleVariantError: String? = null,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val permissions: PermissionSet = PermissionSet.NONE,
+    val profileUpdatedAtLabel: String? = null,
+    val profileForm: ProfileFormState? = null,
+    val quotesEnabled: Boolean = BuildConfig.FEATURE_QUOTES,
+    val quotesState: QuotesState = QuotesState(),
+    val pendingQuotePublicId: String? = null,
+    val pendingQuotePartId: String? = null
 ) {
     val isOffline: Boolean
         get() = !isNetworkConnected
@@ -173,6 +253,14 @@ data class KarsysClientUiState(
     fun evaluatePartCompatibility(part: PartItem): PartCompatibilityStatus {
         val filter = activeVehicleFilter ?: return PartCompatibilityStatus.NO_VEHICLE_SELECTED
         if (part.isUniversal) return PartCompatibilityStatus.COMPATIBLE_UNIVERSAL
+        val assistantSuggestion = assistantParts.any { it.id == part.id || it.publicId == part.publicId }
+        if (assistantSuggestion &&
+            !part.hasExplicitCompatibilityData &&
+            part.compatibleCarIds.isEmpty() &&
+            part.compatibleEngineIds.isEmpty()
+        ) {
+            return PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED
+        }
 
         val remoteVehicleHits = vehicleSearchParts
         if (remoteVehicleHits != null) {
@@ -261,7 +349,8 @@ data class KarsysClientUiState(
                             PartCompatibilityStatus.COMPATIBLE_ENGINE -> 1
                             PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> 2
                             PartCompatibilityStatus.NOT_COMPATIBLE -> 3
-                            PartCompatibilityStatus.NO_VEHICLE_SELECTED -> 4
+                            PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED -> 4
+                            PartCompatibilityStatus.NO_VEHICLE_SELECTED -> 5
                         }
                     }
                 } else {
@@ -287,6 +376,7 @@ data class KarsysClientUiState(
         return partsCatalog.firstOrNull { it.id == partId || it.publicId == partId }
             ?: vehicleSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
             ?: remoteCodeSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: assistantParts.firstOrNull { it.id == partId || it.publicId == partId }
     }
 
     val totalCartQuantity: Int
@@ -300,8 +390,8 @@ data class KarsysClientUiState(
     val formattedTotalCartUsd: String
         get() = BimonetaryCalculator.formatUsd(totalCartUsd)
 
-    val formattedTotalCartVes: String
-        get() = BimonetaryCalculator.formatVes(totalCartUsd, currentBcvRate, 1)
+    val formattedTotalCartVes: String?
+        get() = currentBcvRate?.let { BimonetaryCalculator.formatVes(totalCartUsd, it, 1) }
 
     val ordersAttentionCount: Int
         get() = if (isGuest) {

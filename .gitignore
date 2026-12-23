@@ -17,3 +17,5 @@ local.properties
 .env.local
 .env.*.local
 !.env.example
+
+.superpowers/
