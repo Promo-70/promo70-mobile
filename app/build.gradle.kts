@@ -64,6 +64,7 @@ android {
     buildConfigField("String", "REMOTE_API_BASE_URL", asBuildConfigString(remoteApiBaseUrl))
     buildConfigField("String", "DEMO_ACCOUNT_PASSWORD", asBuildConfigString(demoAccountPassword))
     buildConfigField("boolean", "FEATURE_PUBLIC_CATALOG", resolveLocalConfig("KARSYS_FEATURE_PUBLIC_CATALOG", "false"))
+    buildConfigField("boolean", "FEATURE_QUOTES", resolveLocalConfig("KARSYS_FEATURE_QUOTES", "false"))
   }
 
   flavorDimensions += "environment"
