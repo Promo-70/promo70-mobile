@@ -1,6 +1,5 @@
-package com.example.promo70.data.remote
+﻿package com.example.promo70.data.remote
 
-import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
@@ -8,12 +7,9 @@ import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
-import com.example.promo70.model.VehicleCarVariant
-import com.example.promo70.model.VehicleModelSpec
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -37,43 +33,7 @@ class KarsysRemoteDataSource(
     suspend fun checkReadiness(baseUrl: String): Boolean = client.checkReadiness(baseUrl)
 
     // =========================================================================
-    // BCV Rate & Currencies
-    // =========================================================================
-
-    suspend fun fetchActiveBcvRate(
-        baseUrl: String,
-        accessToken: String? = null
-    ): BcvRateContext? {
-        val data = client.execute(
-            baseUrl = baseUrl,
-            query = RATES_AND_CURRENCIES_QUERY,
-            accessToken = accessToken,
-            deserializer = RatesAndCurrenciesData.serializer()
-        )
-        val usd = data.currencies.firstOrNull { it.code.equals("USD", ignoreCase = true) || it.isBase }
-        val ves = data.currencies.firstOrNull { it.code.equals("VES", ignoreCase = true) }
-        val usdId = usd?.id ?: return null
-        val vesId = ves?.id ?: return null
-
-        val matchingRates = data.rates.filter { rate ->
-            (rate.fromCurrency?.code.equals("USD", ignoreCase = true) || rate.fromCurrencyId == usdId) &&
-                (rate.toCurrency?.code.equals("VES", ignoreCase = true) || rate.toCurrencyId == vesId)
-        }
-        val latest = matchingRates.maxWithOrNull(
-            compareBy<RateDto> { it.effectiveDate }.thenBy { it.id.toLongOrNull() ?: 0L }
-        ) ?: return null
-
-        return BcvRateContext(
-            rateId = latest.id,
-            rateValue = normalizeRateValue(latest.rateValue),
-            usdCurrencyId = usdId,
-            vesCurrencyId = vesId,
-            effectiveDate = latest.effectiveDate
-        )
-    }
-
-    // =========================================================================
-    // Categories, Vehicles & Catalog Products
+    // Categories & Catalog Products
     // =========================================================================
 
     suspend fun fetchProductCategories(
@@ -86,65 +46,6 @@ class KarsysRemoteDataSource(
             accessToken = accessToken,
             deserializer = ProductCategoriesQueryData.serializer()
         ).productCategories
-    }
-
-    suspend fun fetchVehicleSpecs(
-        baseUrl: String,
-        accessToken: String? = null
-    ): List<VehicleModelSpec> {
-        val data = client.execute(
-            baseUrl = baseUrl,
-            query = VEHICLE_CATALOG_QUERY,
-            accessToken = accessToken,
-            deserializer = VehicleCatalogQueryData.serializer()
-        )
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-        val brandsById = (data.carBrands + data.vehicleBrands).associateBy { it.id }
-        val modelsById = data.carModels.associateBy { it.id }
-        val grouped = data.cars.groupBy { car ->
-            val modelDto = modelsById[car.carModelId]
-            val brandId = modelDto?.carBrand?.id ?: modelDto?.carBrandId ?: car.carModel.carBrand.id
-            val brandName = brandsById[brandId]?.name
-                ?: modelDto?.carBrand?.name
-                ?: car.carModel.carBrand.name
-            val modelName = modelDto?.name ?: car.carModel.name
-            Triple(brandId, brandName, car.carModel.id) to modelName
-        }
-        return grouped.map { (key, cars) ->
-            val (brandAndModelIds, modelName) = key
-            val (brandId, brandName, modelId) = brandAndModelIds
-            val years = cars.flatMap { car ->
-                val end = (car.yearTo ?: currentYear).coerceAtLeast(car.yearFrom)
-                (car.yearFrom..end).toList()
-            }.distinct().sortedDescending()
-
-            val carVariants = cars.map { car ->
-                val label = formatCarVariantLabel(car)
-                VehicleCarVariant(
-                    carId = car.id,
-                    label = label,
-                    yearFrom = car.yearFrom,
-                    yearTo = car.yearTo ?: currentYear,
-                    engineId = car.engine.id,
-                    engineCode = car.engine.code,
-                    displacementL = car.engine.displacementL,
-                    transmission = car.transmission.orEmpty(),
-                    versionTrim = car.versionTrim.orEmpty()
-                )
-            }.sortedWith(compareByDescending<VehicleCarVariant> { it.yearTo }.thenBy { it.label })
-
-            val variantLabels = carVariants.map { it.label }.distinct()
-            VehicleModelSpec(
-                brand = brandName,
-                model = modelName,
-                years = years,
-                variantName = if (variantLabels.isNotEmpty()) "Variante / Motorización" else null,
-                variants = variantLabels,
-                brandId = brandId,
-                modelId = modelId,
-                carVariants = carVariants
-            )
-        }.sortedWith(compareBy<VehicleModelSpec> { it.brand }.thenBy { it.model })
     }
 
     suspend fun fetchCatalogProducts(
@@ -171,65 +72,6 @@ class KarsysRemoteDataSource(
         ).products
 
         return products.map { dto -> mapProductDtoToPartItem(dto) }
-    }
-
-    suspend fun searchByCode(
-        baseUrl: String,
-        code: String,
-        accessToken: String? = null
-    ): List<PartItem> {
-        val vars = buildJsonObject { put("code", code.trim()) }
-        val result = client.execute(
-            baseUrl = baseUrl,
-            query = SEARCH_BY_CODE_QUERY,
-            variables = vars,
-            accessToken = accessToken,
-            deserializer = SearchByCodeData.serializer()
-        ).searchByCode
-        return result.items.map { mapPublicProductToPartItem(it) }
-    }
-
-    suspend fun searchByVehicle(
-        baseUrl: String,
-        brandId: String,
-        modelId: String,
-        year: Int,
-        carId: String? = null,
-        categoryId: String? = null,
-        determinantValue: String? = null,
-        accessToken: String? = null
-    ): RemoteVehicleSearchOutcome {
-        val input = buildJsonObject {
-            put("brandId", brandId)
-            put("modelId", modelId)
-            put("year", year)
-            if (!carId.isNullOrBlank()) put("carId", carId)
-            if (!categoryId.isNullOrBlank()) put("categoryId", categoryId)
-            if (!determinantValue.isNullOrBlank()) put("determinantValue", determinantValue)
-        }
-        val vars = buildJsonObject { put("input", input) }
-        val union = client.execute(
-            baseUrl = baseUrl,
-            query = SEARCH_BY_VEHICLE_QUERY,
-            variables = vars,
-            accessToken = accessToken,
-            deserializer = SearchByVehicleData.serializer()
-        ).searchByVehicle
-
-        return if (union.typeName == "VariantRequired" || !union.kind.isNullOrBlank()) {
-            RemoteVehicleSearchOutcome.VariantSelectionRequired(
-                kind = union.kind ?: "TECHNICAL",
-                field = union.field ?: "determinantValue",
-                variable = union.variable ?: "Variante",
-                options = union.options
-            )
-        } else {
-            RemoteVehicleSearchOutcome.ProductsFound(
-                total = union.total,
-                items = union.items,
-                emptyMessage = union.emptyMessage?.text
-            )
-        }
     }
 
     // =========================================================================
@@ -443,75 +285,6 @@ class KarsysRemoteDataSource(
         )
     }
 
-    fun mapPublicProductToPartItem(
-        dto: PublicProductDto,
-        brandHint: String = "",
-        modelHint: String = "",
-        yearHint: Int? = null,
-        existingPart: PartItem? = null
-    ): PartItem {
-        val isUniversal = dto.compatibility?.level == "UNIVERSAL" ||
-            (existingPart?.isUniversal ?: dto.category.slug.startsWith("lubricantes")) ||
-            dto.category.slug.startsWith("electrico") ||
-            dto.category.slug.startsWith("iluminacion")
-        val mappedCategory = PartCategory.fromSlugOrName(dto.category.slug, dto.category.name)
-
-        val altCode = dto.alternateCodes.joinToString(" / ")
-            .ifBlank { existingPart?.alternateCode.orEmpty() }
-        val equiv = dto.equivalents.joinToString(", ") { "${it.manufacturerBrand} ${it.oemCode}".trim() }
-            .ifBlank { existingPart?.equivalence ?: dto.description.orEmpty().ifBlank { "Repuesto ${dto.manufacturerBrand}" } }
-
-        val sources = dto.compatibility?.sources.orEmpty().map { "${it.title} v${it.version}" }
-        val technicalSource = sources.firstOrNull()
-            ?: existingPart?.technicalSource
-            ?: "Catálogo Técnico Karsys 2026"
-
-        val priceDecimal = dto.price.usd?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-        val quoteRequired = dto.price.quoteRequired || priceDecimal <= BigDecimal.ZERO
-        val determinantVal = dto.compatibility?.determinantValue
-
-        val resolvedImageUrl = normalizeValidImageUrl(
-            dto.imageUrl
-                ?: extractImageUrlFromTechnicalSpecs(dto.technicalSpecs)
-                ?: existingPart?.imageUrl
-        )
-
-        return PartItem(
-            id = dto.id,
-            publicId = dto.id,
-            category = mappedCategory,
-            brand = brandHint.ifBlank { existingPart?.brand ?: dto.manufacturerBrand },
-            model = modelHint.ifBlank { existingPart?.model ?: if (isUniversal) "Universal" else dto.category.name },
-            yearsLabel = yearHint?.toString()
-                ?: existingPart?.yearsLabel
-                ?: formatTechnicalSpecsSummary(dto.technicalSpecs).ifBlank { "Universal" },
-            isUniversal = isUniversal,
-            name = dto.name,
-            oemCode = dto.oemCode,
-            alternateCode = altCode,
-            equivalence = equiv,
-            technicalSource = technicalSource,
-            requiresVariant = existingPart?.requiresVariant ?: false,
-            priceUsd = priceDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
-            isAvailable = dto.availability == "AVAILABLE",
-            backendId = existingPart?.backendId,
-            manufacturerBrand = dto.manufacturerBrand,
-            categorySlug = dto.category.slug,
-            determinantVariableName = existingPart?.determinantVariableName,
-            determinantOptions = listOfNotNull(determinantVal).ifEmpty { existingPart?.determinantOptions.orEmpty() },
-            quoteRequired = quoteRequired,
-            priceVesSnapshot = dto.price.ves,
-            compatibilityLevel = dto.compatibility?.level,
-            compatibleCarIds = existingPart?.compatibleCarIds.orEmpty(),
-            compatibleEngineIds = existingPart?.compatibleEngineIds.orEmpty(),
-            compatibleVehiclesLabel = existingPart?.compatibleVehiclesLabel.orEmpty(),
-            compatibleApplications = existingPart?.compatibleApplications.orEmpty(),
-            internalSku = existingPart?.internalSku.orEmpty(),
-            hasExplicitCompatibilityData = existingPart?.hasExplicitCompatibilityData ?: true,
-            imageUrl = resolvedImageUrl
-        )
-    }
-
     companion object {
         private fun formatCarVariantLabel(car: CarDto): String {
             val parts = buildList {
@@ -577,31 +350,6 @@ class KarsysRemoteDataSource(
                 }
         }
 
-        private fun normalizeRateValue(raw: String): String {
-            val decimal = raw.toBigDecimalOrNull() ?: return BimonetaryCalculator.RATE_BCV_BASE
-            return decimal.setScale(2, RoundingMode.HALF_UP).toPlainString()
-        }
-
-        private const val RATES_AND_CURRENCIES_QUERY = """
-            query RatesAndCurrencies {
-              currencies(where: { isActive: true }, take: 20) {
-                id
-                code
-                isBase
-                symbol
-              }
-              rates(take: 50) {
-                id
-                rateValue
-                effectiveDate
-                fromCurrencyId
-                toCurrencyId
-                fromCurrency { code }
-                toCurrency { code }
-              }
-            }
-        """
-
         private const val PRODUCT_CATEGORIES_QUERY = """
             query ProductCategories {
               productCategories(filter: { isActive: true }, take: 100) {
@@ -611,45 +359,6 @@ class KarsysRemoteDataSource(
                 sortOrder
                 parentId
                 determinantVariableName
-              }
-            }
-        """
-
-        private const val VEHICLE_CATALOG_QUERY = """
-            query VehicleCatalog {
-              carBrands(where: { isActive: true }, take: 100) {
-                id
-                name
-              }
-              carModels(where: { isActive: true }, take: 200) {
-                id
-                name
-                carBrandId
-                carBrand {
-                  id
-                  name
-                }
-              }
-              cars(where: { isActive: true }, take: 500) {
-                id
-                carModelId
-                yearFrom
-                yearTo
-                transmission
-                versionTrim
-                engine {
-                  id
-                  code
-                  displacementL
-                }
-                carModel {
-                  id
-                  name
-                  carBrand {
-                    id
-                    name
-                  }
-                }
               }
             }
         """
@@ -734,116 +443,6 @@ class KarsysRemoteDataSource(
                   technicalSource {
                     title
                     version
-                  }
-                }
-              }
-            }
-        """
-
-        private const val SEARCH_BY_CODE_QUERY = """
-            query SearchByCode(${"$"}code: String) {
-              searchByCode(code: ${"$"}code) {
-                total
-                emptyMessage {
-                  code
-                  text
-                }
-                items {
-                  id
-                  oemCode
-                  name
-                  manufacturerBrand
-                  description
-                  availability
-                  category {
-                    name
-                    slug
-                  }
-                  alternateCodes
-                  technicalSpecs
-                  price {
-                    quoteRequired
-                    rateDate
-                    usd
-                    ves
-                  }
-                  equivalents {
-                    id
-                    oemCode
-                    name
-                    manufacturerBrand
-                    availability
-                    price {
-                      quoteRequired
-                      rateDate
-                      usd
-                      ves
-                    }
-                  }
-                }
-              }
-            }
-        """
-
-        private const val SEARCH_BY_VEHICLE_QUERY = """
-            query SearchByVehicle(${"$"}input: VehicleSearchInput!) {
-              searchByVehicle(input: ${"$"}input) {
-                __typename
-                ... on VariantRequired {
-                  kind
-                  field
-                  variable
-                  options {
-                    value
-                    label
-                  }
-                }
-                ... on ProductSearchResult {
-                  total
-                  emptyMessage {
-                    code
-                    text
-                  }
-                  items {
-                    id
-                    oemCode
-                    name
-                    manufacturerBrand
-                    description
-                    availability
-                    category {
-                      name
-                      slug
-                    }
-                    alternateCodes
-                    technicalSpecs
-                    price {
-                      quoteRequired
-                      rateDate
-                      usd
-                      ves
-                    }
-                    compatibility {
-                      level
-                      determinantValue
-                      sources {
-                        title
-                        version
-                      }
-                    }
-                    equivalents {
-                      id
-                      oemCode
-                      name
-                      manufacturerBrand
-                      availability
-                      price {
-                        quoteRequired
-                        rateDate
-                        usd
-                        ves
-                      }
-                    }
                   }
                 }
               }

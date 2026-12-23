@@ -1,7 +1,6 @@
 package com.example.promo70.data.remote
 
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -36,56 +35,8 @@ object FlexibleStringSerializer : KSerializer<String> {
 typealias ScalarString = @Serializable(with = FlexibleStringSerializer::class) String
 
 // =========================================================================
-// Currency & Rate
-// =========================================================================
-
-@Serializable
-data class CurrencyDto(
-    val id: ScalarString,
-    val code: String,
-    val isBase: Boolean = false,
-    val symbol: String = "$"
-)
-
-@Serializable
-data class CurrencyCodeRefDto(
-    val code: String
-)
-
-@Serializable
-data class RateDto(
-    val id: ScalarString,
-    val rateValue: ScalarString,
-    val effectiveDate: String,
-    val fromCurrencyId: ScalarString,
-    val toCurrencyId: ScalarString,
-    val fromCurrency: CurrencyCodeRefDto? = null,
-    val toCurrency: CurrencyCodeRefDto? = null
-)
-
-@Serializable
-data class RatesAndCurrenciesData(
-    val currencies: List<CurrencyDto> = emptyList(),
-    val rates: List<RateDto> = emptyList()
-)
-
-data class BcvRateContext(
-    val rateId: String,
-    val rateValue: String,
-    val usdCurrencyId: String,
-    val vesCurrencyId: String,
-    val effectiveDate: String
-)
-
-// =========================================================================
 // Vehicles & ClientCars
 // =========================================================================
-
-@Serializable
-data class VehicleOptionDto(
-    val id: ScalarString,
-    val name: String
-)
 
 @Serializable
 data class EngineDto(
@@ -117,22 +68,6 @@ data class CarDto(
     val versionTrim: String? = null,
     val engine: EngineDto,
     val carModel: CarModelRefDto
-)
-
-@Serializable
-data class CarModelSummaryDto(
-    val id: ScalarString,
-    val name: String,
-    val carBrandId: ScalarString? = null,
-    val carBrand: CarBrandRefDto? = null
-)
-
-@Serializable
-data class VehicleCatalogQueryData(
-    val carBrands: List<VehicleOptionDto> = emptyList(),
-    val carModels: List<CarModelSummaryDto> = emptyList(),
-    val vehicleBrands: List<VehicleOptionDto> = emptyList(),
-    val cars: List<CarDto> = emptyList()
 )
 
 @Serializable
@@ -239,105 +174,3 @@ data class ProductDto(
 
 @Serializable
 data class ProductsQueryData(val products: List<ProductDto> = emptyList())
-
-@Serializable
-data class PublicCategoryDto(
-    val name: String,
-    val slug: String
-)
-
-@Serializable
-data class PublicPriceDto(
-    val quoteRequired: Boolean = false,
-    val rateDate: String? = null,
-    val usd: ScalarString? = null,
-    val ves: ScalarString? = null
-)
-
-@Serializable
-data class PublicCompatibilityDto(
-    val level: String,
-    val determinantValue: String? = null,
-    val sources: List<TechnicalSourceRefDto> = emptyList()
-)
-
-@Serializable
-data class PublicProductSummaryDto(
-    val id: String,
-    val oemCode: String,
-    val name: String,
-    val manufacturerBrand: String = "",
-    val availability: String = "AVAILABLE",
-    val price: PublicPriceDto = PublicPriceDto()
-)
-
-@Serializable
-data class PublicProductDto(
-    val id: String,
-    val oemCode: String,
-    val name: String,
-    val manufacturerBrand: String = "",
-    val description: String? = null,
-    val availability: String = "AVAILABLE",
-    val category: PublicCategoryDto,
-    val alternateCodes: List<String> = emptyList(),
-    val technicalSpecs: JsonElement? = null,
-    val imageUrl: String? = null,
-    val price: PublicPriceDto = PublicPriceDto(),
-    val equivalents: List<PublicProductSummaryDto> = emptyList(),
-    val compatibility: PublicCompatibilityDto? = null
-)
-
-@Serializable
-data class SearchMessageDto(
-    val code: String,
-    val text: String
-)
-
-@Serializable
-data class ProductSearchResultDto(
-    val total: Int = 0,
-    val emptyMessage: SearchMessageDto? = null,
-    val items: List<PublicProductDto> = emptyList()
-)
-
-@Serializable
-data class SearchByCodeData(val searchByCode: ProductSearchResultDto)
-
-@Serializable
-data class VariantOptionDto(
-    val value: String,
-    val label: String
-)
-
-@Serializable
-data class VehicleSearchUnionDto(
-    @SerialName("__typename") val typeName: String? = null,
-    // VariantRequired fields
-    val kind: String? = null,
-    val field: String? = null,
-    val variable: String? = null,
-    val options: List<VariantOptionDto> = emptyList(),
-    // ProductSearchResult fields
-    val total: Int = 0,
-    val emptyMessage: SearchMessageDto? = null,
-    val items: List<PublicProductDto> = emptyList()
-)
-
-@Serializable
-data class SearchByVehicleData(val searchByVehicle: VehicleSearchUnionDto)
-
-sealed interface RemoteVehicleSearchOutcome {
-    data class VariantSelectionRequired(
-        val kind: String,
-        val field: String,
-        val variable: String,
-        val options: List<VariantOptionDto>
-    ) : RemoteVehicleSearchOutcome
-
-    data class ProductsFound(
-        val total: Int,
-        val items: List<PublicProductDto>,
-        val emptyMessage: String?
-    ) : RemoteVehicleSearchOutcome
-}

@@ -1,6 +1,6 @@
 package com.example.promo70.ui.karsys
 
-import com.example.promo70.data.remote.BcvRateContext
+import com.example.promo70.data.remote.catalog.CurrentRateDto
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.BackendBootstrapData
@@ -180,7 +180,7 @@ class KarsysClientViewModelTest {
             override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
                 return Result.success(
                     BackendBootstrapData(
-                        bcvRate = BcvRateContext("1", "48.20", "1", "2", "2026-04-10"),
+                        bcvRate = CurrentRateDto("48.20", "2026-04-10"),
                         parts = delegate.getPartsCatalog(),
                         vehicleSpecs = delegate.getVehicleCatalog(),
                         categories = emptyList()

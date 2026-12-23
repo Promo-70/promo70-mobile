@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
-import com.example.promo70.data.remote.KarsysRemoteDataSource
-import com.example.promo70.data.remote.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.toPartItem
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysClientRepository
@@ -513,11 +513,9 @@ class KarsysClientViewModel(
                     }
                 }
                 is RemoteVehicleSearchOutcome.ProductsFound -> {
-                    val dataSource = KarsysRemoteDataSource()
                     val mapped = outcome.items.map { dto ->
                         val existing = _uiState.value.partsCatalog.firstOrNull { it.publicId == dto.id }
-                        dataSource.mapPublicProductToPartItem(
-                            dto = dto,
+                        dto.toPartItem(
                             brandHint = filter.brand,
                             modelHint = filter.model,
                             yearHint = filter.year,
