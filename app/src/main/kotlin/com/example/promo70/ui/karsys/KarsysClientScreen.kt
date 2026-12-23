@@ -95,11 +95,13 @@ import kotlinx.coroutines.delay
  * Pantalla raíz Stateful de la aplicación móvil de clientes de Karsys Motriz.
  * Conecta el [KarsysClientViewModel] con los almacenes locales de Jetpack DataStore
  * (`authSessionDataStore` cifrado con Android Keystore y `userPreferencesDataStore`).
+ * [presentationMode] queda en falso en el arranque: muestra cuenta, vehículos, pedidos,
+ * repetición, asistente y el simulador de conexión. Solo la vista previa del catálogo lo activa.
  */
 @Composable
 fun KarsysClientScreen(
     modifier: Modifier = Modifier,
-    presentationMode: Boolean = true
+    presentationMode: Boolean = false
 ) {
     val appContext = LocalContext.current.applicationContext
     val viewModel: KarsysClientViewModel = viewModel {
@@ -284,7 +286,7 @@ fun KarsysClientScreenContent(
     onConvertQuote: (String) -> Unit = {},
     onRequoteQuote: (String) -> Unit = {},
     onDismissRequoteOffer: () -> Unit = {},
-    presentationMode: Boolean = true
+    presentationMode: Boolean = false
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -769,7 +771,8 @@ fun KarsysClientCatalogPreview() {
             onOpenAssistant = {},
             onFinishAssistantCapture = {},
             onAddAssistantCandidate = {},
-            onCloseModal = {}
+            onCloseModal = {},
+            presentationMode = true
         )
     }
 }
