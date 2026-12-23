@@ -634,6 +634,7 @@ fun PartCatalogCard(
         PartCompatibilityStatus.COMPATIBLE_DIRECT,
         PartCompatibilityStatus.COMPATIBLE_ENGINE,
         PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> KarsysBorderPrimary
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED,
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> KarsysBorderHairline
     }
 
@@ -945,6 +946,7 @@ fun CompatibilityStatusBanner(
         PartCompatibilityStatus.COMPATIBLE_ENGINE -> "Compatible (por motor) con $activeVehicleLabel"
         PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> "Compatible universal · Aplica a $activeVehicleLabel"
         PartCompatibilityStatus.NOT_COMPATIBLE -> "No compatible con $activeVehicleLabel"
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED -> "Sugerencia: verifica la compatibilidad con $activeVehicleLabel"
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> ""
     }
 
@@ -961,6 +963,8 @@ fun CompatibilityStatusBanner(
             } else {
                 "Esta pieza no corresponde al año o variante seleccionados"
             }
+        PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED ->
+            "El asistente propone esta pieza; confirma la aplicación antes de comprar"
         PartCompatibilityStatus.NO_VEHICLE_SELECTED -> ""
     }
 

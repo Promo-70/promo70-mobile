@@ -311,15 +311,32 @@ class KarsysClientViewModel(
     }
 
     fun closeModal() {
+        val restoredAssistant = restoredAssistantModalAfterDetail()
         _uiState.update {
             it.copy(
-                activeModal = KarsysActiveModal.None,
+                activeModal = restoredAssistant ?: KarsysActiveModal.None,
                 authErrorMessage = null,
                 authNotice = null,
                 addVehicleVariantError = null,
                 profileForm = null
             )
         }
+    }
+
+    private fun restoredAssistantModalAfterDetail(): KarsysActiveModal.Assistant? {
+        val current = _uiState.value.activeModal as? KarsysActiveModal.PartDetail ?: return null
+        val response = lastAssistantResponse ?: return null
+        val belongsToAssistant = _uiState.value.assistantParts.any {
+            it.id == current.partId || it.publicId == current.partId
+        }
+        if (!belongsToAssistant) return null
+        return KarsysActiveModal.Assistant(
+            mode = AssistantInputMode.TEXT,
+            stage = AssistantStage.RESULTS,
+            response = response,
+            draftText = lastAssistantQueryText,
+            confirmedProductId = confirmedAssistantProductId
+        )
     }
 
     // =========================================================================
@@ -1746,7 +1763,9 @@ class KarsysClientViewModel(
                 orders = emptyList(),
                 activeVehicleFilter = nextFilter,
                 vehicleSearchParts = if (nextFilter == null) null else state.vehicleSearchParts,
-                activeModal = KarsysActiveModal.None,
+                activeModal = (state.activeModal as? KarsysActiveModal.Assistant)
+                    ?.takeIf { it.mode == AssistantInputMode.TEXT }
+                    ?: KarsysActiveModal.None,
                 activeTab = KarsysBottomTab.CATALOG,
                 toastMessage = toast,
                 permissions = PermissionSet.NONE,
@@ -1822,6 +1841,12 @@ class KarsysClientViewModel(
         val combined = listOf(lastAssistantQueryText, reply)
             .filter { it.isNotBlank() }
             .joinToString(" ")
+        if (combined.length > 1000) {
+            _uiState.update {
+                it.copy(activeModal = modal.copy(validationError = "Máximo 1000 caracteres."))
+            }
+            return
+        }
         askAssistantWithText(combined)
     }
 
@@ -1849,11 +1874,12 @@ class KarsysClientViewModel(
                 it.id == candidate.partId || it.publicId == candidate.partId
             }
             confirmedAssistantProductId = candidate.partId
+            val enriched = enrichAssistantPart(candidate, part)
             _uiState.update { state ->
-                val updatedParts = if (part == null) {
+                val updatedParts = if (enriched == null) {
                     state.assistantParts
                 } else {
-                    state.assistantParts.filterNot { it.id == part.id || it.publicId == part.publicId } + part
+                    state.assistantParts.filterNot { it.id == enriched.id || it.publicId == enriched.publicId } + enriched
                 }
                 val modal = state.activeModal as? KarsysActiveModal.Assistant
                 state.copy(
@@ -1863,6 +1889,21 @@ class KarsysClientViewModel(
             }
             openPartDetailModal(candidate.partId)
         }
+    }
+
+    private suspend fun enrichAssistantPart(
+        candidate: AssistantCandidate,
+        summary: PartItem?
+    ): PartItem? {
+        if (summary == null) return null
+        val code = candidate.oemCode.ifBlank { summary.oemCode }
+        if (code.isBlank()) return summary
+        val hits = repository.searchRemoteByCode(code).getOrNull().orEmpty()
+        val match = hits.firstOrNull { it.publicId == summary.publicId || it.id == summary.id }
+            ?: return summary
+        return match.copy(
+            technicalSource = summary.technicalSource.ifBlank { match.technicalSource }
+        )
     }
 
     /** Cierra el asistente y lleva a la búsqueda por código o por vehículo. */

@@ -110,6 +110,29 @@ class KarsysClientRepositoryAssistantTest {
         assertEquals("Ya confirmaste otro candidato.", error.message)
     }
 
+    @Test
+    fun confirm_afterAskWithSession_doesNotFallBackToVisitor() = runTest {
+        val sessions = InMemorySessionRepository(remoteSession())
+        val repo = DefaultKarsysClientRepository(
+            sessionRepository = sessions,
+            preferencesDataStore = InMemoryPreferencesDataStore(),
+            authApi = KarsysAuthApi(),
+            profileApi = KarsysProfileApi(),
+            catalogApi = KarsysCatalogApi(),
+            publicCatalogSource = PublicCatalogSource(enabled = false),
+            assistantApi = KarsysAssistantApi()
+        ).also { it.setServerBaseUrl(baseUrl) }
+        server.enqueue(MockResponse(code = 200, body = FALLBACK_BODY))
+        assertTrue(repo.askAssistant("pastillas", carId = null, vehicleText = null).isSuccess)
+        server.takeRequest()
+
+        sessions.clearSession()
+        val confirm = repo.confirmAssistantCandidate(QUERY_ID, PRODUCT_ID)
+
+        assertTrue(confirm.isFailure)
+        assertEquals(1, server.requestCount)
+    }
+
     companion object {
         private const val QUERY_ID = "01a2a34d-d9be-76b3-9417-811631bf1d07"
         private const val PRODUCT_ID = "01a249ef-81ee-70dc-89ab-6e6ca0f2e3fc"

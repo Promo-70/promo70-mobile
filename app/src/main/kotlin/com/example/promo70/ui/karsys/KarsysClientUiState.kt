@@ -136,7 +136,8 @@ enum class PartCompatibilityStatus {
     COMPATIBLE_DIRECT,
     COMPATIBLE_ENGINE,
     COMPATIBLE_UNIVERSAL,
-    NOT_COMPATIBLE;
+    NOT_COMPATIBLE,
+    COMPATIBILITY_UNVERIFIED;
 
     val isCompatible: Boolean
         get() = this == COMPATIBLE_DIRECT ||
@@ -252,6 +253,14 @@ data class KarsysClientUiState(
     fun evaluatePartCompatibility(part: PartItem): PartCompatibilityStatus {
         val filter = activeVehicleFilter ?: return PartCompatibilityStatus.NO_VEHICLE_SELECTED
         if (part.isUniversal) return PartCompatibilityStatus.COMPATIBLE_UNIVERSAL
+        val assistantSuggestion = assistantParts.any { it.id == part.id || it.publicId == part.publicId }
+        if (assistantSuggestion &&
+            !part.hasExplicitCompatibilityData &&
+            part.compatibleCarIds.isEmpty() &&
+            part.compatibleEngineIds.isEmpty()
+        ) {
+            return PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED
+        }
 
         val remoteVehicleHits = vehicleSearchParts
         if (remoteVehicleHits != null) {
@@ -340,7 +349,8 @@ data class KarsysClientUiState(
                             PartCompatibilityStatus.COMPATIBLE_ENGINE -> 1
                             PartCompatibilityStatus.COMPATIBLE_UNIVERSAL -> 2
                             PartCompatibilityStatus.NOT_COMPATIBLE -> 3
-                            PartCompatibilityStatus.NO_VEHICLE_SELECTED -> 4
+                            PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED -> 4
+                            PartCompatibilityStatus.NO_VEHICLE_SELECTED -> 5
                         }
                     }
                 } else {

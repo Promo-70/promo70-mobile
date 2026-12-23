@@ -2011,6 +2011,12 @@ private fun TextAssistantResults(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
+                                text = "${candidate.compatibilityLabel} · OEM ${candidate.oemCode}",
+                                color = KarsysTextSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
                                 text = "${candidate.confidencePercent}% de confianza",
                                 color = KarsysTextSecondary,
                                 fontSize = 12.sp
@@ -2684,7 +2690,8 @@ fun PartDetailModalSheet(
     onSelectVehicle: () -> Unit,
     onDismiss: () -> Unit,
     quotesEnabled: Boolean = false,
-    onRequestQuote: () -> Unit = {}
+    onRequestQuote: () -> Unit = {},
+    onAddToCart: () -> Unit = {}
 ) {
     KarsysSheetContainer(
         title = "Detalle del repuesto",
@@ -2960,6 +2967,22 @@ fun PartDetailModalSheet(
                     Text("+", color = KarsysBlack, fontWeight = FontWeight.Bold)
                 }
             }
+        }
+
+        Button(
+            onClick = onAddToCart,
+            enabled = part.isAvailable,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KarsysTurquoise,
+                contentColor = KarsysWhite
+            )
+        ) {
+            Text(
+                text = if (part.isAvailable) "Agregar al carrito" else "Agotado",
+                fontWeight = FontWeight.Bold
+            )
         }
 
         QuoteRequestButton(

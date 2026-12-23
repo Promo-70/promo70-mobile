@@ -21,6 +21,7 @@ import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.AssistantResponseStatus
+import com.example.promo70.ui.karsys.PartCompatibilityStatus
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
@@ -35,6 +36,7 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -1195,6 +1197,145 @@ class KarsysClientViewModelTest {
     }
 
     @Test
+    fun confirmedCandidate_canBeAddedToCart() = runTest {
+        val candidate = sampleAssistantCandidate("cand-1")
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(
+                listOf(candidate),
+                listOf(sampleAssistantPart("cand-1"))
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(candidate)
+        viewModel.addPartToCart("cand-1")
+
+        assertEquals(1, viewModel.uiState.value.totalCartQuantity)
+        assertEquals("cand-1", viewModel.uiState.value.cartItems.single().partId)
+    }
+
+    @Test
+    fun confirmedAssistantPart_withVehicleFilter_isUnverifiedNotIncompatible() = runTest {
+        val candidate = sampleAssistantCandidate("cand-1")
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(
+                listOf(candidate),
+                listOf(sampleAssistantPart("cand-1"))
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+        viewModel.applyQuickVehicleFilter("Toyota", "Corolla", 2014, "1.8L")
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(candidate)
+
+        val part = viewModel.uiState.value.findPartById("cand-1")
+        assertNotNull(part)
+        assertEquals(
+            PartCompatibilityStatus.COMPATIBILITY_UNVERIFIED,
+            viewModel.uiState.value.evaluatePartCompatibility(part!!)
+        )
+    }
+
+    @Test
+    fun closeDetail_restoresAssistantCandidateList() = runTest {
+        val first = sampleAssistantCandidate("cand-1")
+        val second = sampleAssistantCandidate("cand-2")
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(
+                listOf(first, second),
+                listOf(sampleAssistantPart("cand-1"), sampleAssistantPart("cand-2"))
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(first)
+        viewModel.closeModal()
+
+        val modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals(AssistantStage.RESULTS, modal.stage)
+        assertEquals(2, modal.response?.candidates?.size)
+        assertEquals("cand-1", modal.confirmedProductId)
+    }
+
+    @Test
+    fun clarificationCombined_over1000_blocksRequest() = runTest {
+        val repo = FakeAssistantRepository(
+            askResponse = AssistantQueryResponse(
+                mode = AssistantInputMode.TEXT,
+                status = AssistantResponseStatus.CLARIFY,
+                clarification = "¿Delantero o trasero?",
+                candidates = emptyList(),
+                interpretation = "",
+                traceId = "query-1",
+                queryId = "query-1"
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("a".repeat(990))
+        viewModel.submitAssistantText()
+        viewModel.answerAssistantClarification("b".repeat(20))
+
+        val modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals("Máximo 1000 caracteres.", modal.validationError)
+        assertEquals(1, repo.askCalls)
+    }
+
+    @Test
+    fun ask_whenRefreshFails_keepsAssistantModalAndShowsFallback() = runTest {
+        val expired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val repo = FakeAssistantRepository(
+            askResponse = fallbackAssistantResponse(),
+            expired = expired,
+            emitExpiryOnAsk = true
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+
+        val modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals(true, modal.response?.fallback)
+        assertTrue(viewModel.uiState.value.isGuest)
+    }
+
+    @Test
+    fun confirm_enrichesDeterminantFromCodeSearch() = runTest {
+        val candidate = sampleAssistantCandidate("cand-1")
+        val summary = sampleAssistantPart("cand-1")
+        val rich = summary.copy(
+            requiresVariant = true,
+            determinantVariableName = "Motorización",
+            determinantOptions = listOf("1.8L")
+        )
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(listOf(candidate), listOf(summary)),
+            codeSearchHits = listOf(rich)
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(candidate)
+
+        val part = viewModel.uiState.value.findPartById("cand-1")
+        assertEquals(true, part?.requiresVariant)
+        assertEquals("Motorización", part?.determinantVariableName)
+    }
+
+    @Test
     fun openAssistant_offline_showsPausedToast() = runTest {
         val connectivity = MutableStateFlow(true)
         val viewModel = createViewModel(connectivityFlow = connectivity)
@@ -1268,10 +1409,14 @@ class KarsysClientViewModelTest {
     private class FakeAssistantRepository(
         private val askResponse: AssistantQueryResponse,
         private val confirmErrorOnSecond: Exception? = null,
+        private val expired: MutableSharedFlow<Unit>? = null,
+        private val emitExpiryOnAsk: Boolean = false,
+        private val codeSearchHits: List<PartItem> = emptyList(),
         delegate: KarsysClientRepository = DefaultKarsysClientRepository(
             sessionRepository = InMemorySessionRepository()
         )
     ) : KarsysClientRepository by delegate {
+        override val sessionExpired = expired ?: delegate.sessionExpired
         var askCalls: Int = 0
             private set
         var confirmCalls: Int = 0
@@ -1293,7 +1438,14 @@ class KarsysClientViewModelTest {
             askCalls += 1
             lastCarId = carId
             lastVehicleText = vehicleText
+            if (emitExpiryOnAsk) {
+                expired?.emit(Unit)
+            }
             return Result.success(askResponse)
+        }
+
+        override suspend fun searchRemoteByCode(code: String): Result<List<PartItem>> {
+            return Result.success(codeSearchHits)
         }
 
         override suspend fun confirmAssistantCandidate(

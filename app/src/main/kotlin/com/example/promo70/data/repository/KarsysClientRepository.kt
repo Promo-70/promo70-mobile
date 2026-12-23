@@ -242,6 +242,7 @@ class DefaultKarsysClientRepository(
     private val inMemoryQuotes = mutableMapOf<String, QuotesSnapshot>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
     private var cachedRateSnapshot: RateSnapshot? = null
+    private var lastAssistantAskUsedSession: Boolean = false
 
     override val sessionFlow: Flow<AuthSession> = sessionRepository.sessionFlow
 
@@ -267,12 +268,14 @@ class DefaultKarsysClientRepository(
         val api = assistantApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         return try {
+            val token = assistantAccessToken()
+            lastAssistantAskUsedSession = !token.isNullOrBlank()
             val answer = api.ask(
                 baseUrl = getServerBaseUrl(),
                 text = text,
                 carId = carId,
                 vehicleText = vehicleText,
-                accessToken = assistantAccessToken()
+                accessToken = token
             )
             Result.success(answer.toResponse(AssistantInputMode.TEXT))
         } catch (error: Exception) {
@@ -287,11 +290,17 @@ class DefaultKarsysClientRepository(
         val api = assistantApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         return try {
+            val token = assistantAccessToken()
+            if (lastAssistantAskUsedSession && token.isNullOrBlank()) {
+                return Result.failure(
+                    KarsysGraphQlException("Inicia sesión de nuevo para confirmar la pieza.")
+                )
+            }
             api.confirm(
                 baseUrl = getServerBaseUrl(),
                 queryId = queryId,
                 productPublicId = productPublicId,
-                accessToken = assistantAccessToken()
+                accessToken = token
             )
             Result.success(Unit)
         } catch (error: Exception) {

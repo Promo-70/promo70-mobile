@@ -448,7 +448,8 @@ fun KarsysClientScreenContent(
                     onSelectVehicle = onOpenVehiclePicker,
                     onDismiss = onCloseModal,
                     quotesEnabled = uiState.quotesEnabled,
-                    onRequestQuote = { onRequestQuote(part.id) }
+                    onRequestQuote = { onRequestQuote(part.id) },
+                    onAddToCart = { onAddPartToCart(part.id) }
                 )
             }
         }
