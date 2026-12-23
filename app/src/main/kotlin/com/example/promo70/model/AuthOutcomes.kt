@@ -31,3 +31,15 @@ data class ProfileSnapshot(
     val updatedAtEpochMillis: Long,
     val fromCache: Boolean
 )
+
+/**
+ * Tasa BCV vigente guardada en el dispositivo.
+ * [fromCache] indica que se sirvió la copia local porque no hubo conexión.
+ */
+@Serializable
+data class RateSnapshot(
+    val rateValue: String,
+    val effectiveDate: String,
+    val fetchedAtEpochMillis: Long,
+    val fromCache: Boolean
+)

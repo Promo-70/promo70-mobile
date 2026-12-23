@@ -233,7 +233,6 @@ class KarsysClientRepositoryProfileTest {
         server.enqueue(meResponse())
         server.enqueue(partnerResponse())
         server.enqueue(permissionsResponse())
-        server.enqueue(MockResponse(code = 200, body = """{"data":{"clientCars":[]}}"""))
 
         repo.signInWithCredentials("ana@example.test", "clave-segura-1")
 

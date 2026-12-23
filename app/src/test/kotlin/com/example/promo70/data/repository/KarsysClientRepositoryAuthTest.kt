@@ -197,12 +197,12 @@ class KarsysClientRepositoryAuthTest {
         val sessionRepository = InMemorySessionRepository()
         val repo = remoteRepository(sessionRepository).also { it.setServerBaseUrl(baseUrl) }
         server.enqueue(loginResponse())
-        server.enqueue(MockResponse(code = 200, body = """{"data":{"clientCars":[]}}"""))
 
-        repo.signInWithCredentials("ana@example.test", "clave-segura-1")
+        val (_, workspace) = repo.signInWithCredentials("ana@example.test", "clave-segura-1")
 
-        server.takeRequest()
-        assertEquals("Bearer a1", server.takeRequest().headers["Authorization"])
+        assertTrue(workspace.vehicles.isEmpty())
+        assertEquals(1, server.requestCount)
+        assertFalse(server.takeRequest().body?.utf8().orEmpty().contains("clientCars("))
     }
 
     @Test

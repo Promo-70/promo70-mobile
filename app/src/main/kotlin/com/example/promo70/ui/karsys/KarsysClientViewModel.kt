@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
@@ -129,9 +130,8 @@ class KarsysClientViewModel(
                         serverReachable = true,
                         lastSyncedAtLabel = syncTime,
                         partsCatalog = bootstrap.parts.ifEmpty { state.partsCatalog },
-                        vehicleCatalog = bootstrap.vehicleSpecs.ifEmpty { state.vehicleCatalog },
                         backendCategories = mappedCategories,
-                        currentBcvRate = bootstrap.bcvRate?.rateValue ?: state.currentBcvRate
+                        currentBcvRate = bootstrap.rate?.rateValue ?: state.currentBcvRate
                     )
                 }
             }.onFailure {
@@ -193,9 +193,8 @@ class KarsysClientViewModel(
                 delay(searchDebounceMillis)
             }
             val codeHits = repository.searchRemoteByCode(trimmed).getOrNull().orEmpty()
-            val catalogHits = repository.searchRemoteCatalog(trimmed).getOrNull().orEmpty()
             val enriched = enrichPartsWithBackendIds(
-                items = (codeHits + catalogHits).distinctBy { it.publicId },
+                items = codeHits.distinctBy { it.publicId },
                 catalog = _uiState.value.partsCatalog
             )
             if (_uiState.value.searchQuery.trim() == trimmed) {
@@ -350,9 +349,8 @@ class KarsysClientViewModel(
                 serverReachable = remoteAvailable,
                 lastSyncedAtLabel = syncTime,
                 partsCatalog = activeParts,
-                vehicleCatalog = remoteBootstrap?.vehicleSpecs?.ifEmpty { state.vehicleCatalog } ?: state.vehicleCatalog,
                 backendCategories = mappedCategories ?: state.backendCategories,
-                currentBcvRate = remoteBootstrap?.bcvRate?.rateValue ?: state.currentBcvRate
+                currentBcvRate = remoteBootstrap?.rate?.rateValue ?: state.currentBcvRate
             )
         }
     }
@@ -489,12 +487,14 @@ class KarsysClientViewModel(
         vehicleSearchJob?.cancel()
         vehicleSearchJob = viewModelScope.launch {
             val outcome = repository.searchRemoteByVehicle(
-                brandId = brandId,
-                modelId = modelId,
-                year = filter.year,
-                carId = filter.carId,
-                categoryId = null,
-                determinantValue = determinantValue
+                VehicleSearchRequest(
+                    brandId = brandId,
+                    modelId = modelId,
+                    year = filter.year,
+                    carId = filter.carId,
+                    categoryId = null,
+                    determinantValue = determinantValue
+                )
             ).getOrNull() ?: return@launch
 
             when (outcome) {
@@ -576,11 +576,7 @@ class KarsysClientViewModel(
                 plate = "",
                 carId = resolvedCarId
             )
-            val syncedVehicle = if (!current.isOffline && current.serverReachable == true && current.customer != null) {
-                repository.createRemoteVehicle(current.customer, newVehicle).getOrDefault(newVehicle)
-            } else {
-                newVehicle
-            }
+            val syncedVehicle = newVehicle
 
             _uiState.update { state ->
                 val updatedVehicles = listOf(syncedVehicle) + state.savedVehicles
@@ -658,12 +654,7 @@ class KarsysClientViewModel(
                 carId = resolvedCarId
             )
 
-            val current = _uiState.value
-            val saved = if (!current.isOffline && current.serverReachable == true && current.customer != null) {
-                repository.createRemoteVehicle(current.customer, localVehicle).getOrDefault(localVehicle)
-            } else {
-                localVehicle
-            }
+            val saved = localVehicle
 
             _uiState.update { state ->
                 state.copy(
@@ -698,9 +689,6 @@ class KarsysClientViewModel(
     fun deleteSavedVehicle(vehiclePublicId: String) {
         val target = _uiState.value.savedVehicles.firstOrNull { it.publicId == vehiclePublicId }
         viewModelScope.launch {
-            if (target != null && !_uiState.value.isOffline && _uiState.value.serverReachable == true) {
-                repository.deleteRemoteVehicle(target)
-            }
             _uiState.update { state ->
                 val remaining = state.savedVehicles.filterNot { it.publicId == vehiclePublicId }
                 val updatedFilter = if (state.activeVehicleFilter?.id == vehiclePublicId) {
@@ -1201,11 +1189,7 @@ class KarsysClientViewModel(
                         plate = "",
                         carId = resolvedCarId
                     )
-                    val syncedAutoSaved = if (!_uiState.value.isOffline && _uiState.value.serverReachable == true) {
-                        repository.createRemoteVehicle(profile, localAutoSaved).getOrDefault(localAutoSaved)
-                    } else {
-                        localAutoSaved
-                    }
+                    val syncedAutoSaved = localAutoSaved
                     _uiState.update { state ->
                         state.copy(
                             savedVehicles = listOf(syncedAutoSaved) + state.savedVehicles,

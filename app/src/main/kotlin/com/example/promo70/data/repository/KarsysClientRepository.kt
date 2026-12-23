@@ -9,11 +9,13 @@ import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.KarsysRemoteDataSource
-import com.example.promo70.data.remote.catalog.CurrentRateDto
+import com.example.promo70.data.remote.catalog.FeatureUnavailableException
 import com.example.promo70.data.remote.catalog.KarsysCatalogApi
+import com.example.promo70.data.remote.catalog.ProductPriceDto
 import com.example.promo70.data.remote.catalog.PublicCatalogSource
 import com.example.promo70.data.remote.catalog.PublicCategoryDto
 import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
 import com.example.promo70.data.remote.auth.AuthPayloadDto
@@ -32,6 +34,7 @@ import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.PendingPartnerDetails
 import com.example.promo70.model.ProfileSnapshot
+import com.example.promo70.model.RateSnapshot
 import com.example.promo70.model.RegistrationOutcome
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
@@ -68,9 +71,10 @@ internal data class CachedProfile(
 
 data class BackendBootstrapData(
     val parts: List<PartItem>,
-    val vehicleSpecs: List<VehicleModelSpec>,
     val categories: List<PublicCategoryDto>,
-    val bcvRate: CurrentRateDto?
+    val vehicleBrands: List<VehicleOptionDto>,
+    val rate: RateSnapshot?,
+    val catalogAvailable: Boolean
 )
 
 /**
@@ -90,23 +94,12 @@ interface KarsysClientRepository {
     suspend fun setServerBaseUrl(url: String): String
     suspend fun checkServerReadiness(): Boolean
     suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData>
+    suspend fun cachedRate(): RateSnapshot?
+    suspend fun fetchVehicleModels(brandId: String): Result<List<VehicleOptionDto>>
+    suspend fun fetchVehicleYears(modelId: String): Result<List<Int>>
+    suspend fun fetchProductPrice(productPublicId: String, quantity: Int): Result<ProductPriceDto>
     suspend fun searchRemoteByCode(code: String): Result<List<PartItem>>
-    suspend fun searchRemoteCatalog(query: String): Result<List<PartItem>>
-    suspend fun searchRemoteByVehicle(
-        brandId: String,
-        modelId: String,
-        year: Int,
-        carId: String? = null,
-        categoryId: String? = null,
-        determinantValue: String? = null
-    ): Result<RemoteVehicleSearchOutcome>
-
-    suspend fun createRemoteVehicle(
-        profile: CustomerProfile,
-        vehicle: SavedVehicle
-    ): Result<SavedVehicle>
-
-    suspend fun deleteRemoteVehicle(vehicle: SavedVehicle): Result<Unit>
+    suspend fun searchRemoteByVehicle(request: VehicleSearchRequest): Result<RemoteVehicleSearchOutcome>
 
     suspend fun signInDemoAccount(demoKey: String): Pair<CustomerProfile, PersistedCustomerWorkspace>
     suspend fun signInWithCredentials(
@@ -216,7 +209,7 @@ class DefaultKarsysClientRepository(
     private val inMemoryPendingPartners = mutableMapOf<String, PendingPartnerDetails>()
     private val inMemoryProfiles = mutableMapOf<String, CachedProfile>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
-    private var cachedBcvRate: CurrentRateDto? = null
+    private var cachedRateSnapshot: RateSnapshot? = null
 
     override val sessionFlow: Flow<AuthSession> = sessionRepository.sessionFlow
 
@@ -258,39 +251,62 @@ class DefaultKarsysClientRepository(
     }
 
     override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
-        val remote = remoteDataSource
+        val catalog = catalogApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         val baseUrl = getServerBaseUrl()
-        val token = optionalAccessToken()
 
         return runCatching {
-            val catalog = catalogApi
-            val rateContext = if (catalog != null) {
-                runCatching { catalog.currentRate(baseUrl) }.getOrNull()
-            } else {
-                null
+            val current = catalog.currentRate(baseUrl)
+            val rate = current?.let {
+                RateSnapshot(
+                    rateValue = it.rateValue,
+                    effectiveDate = it.effectiveDate,
+                    fetchedAtEpochMillis = nowMillis(),
+                    fromCache = false
+                ).also { snapshot -> writeCachedRate(snapshot) }
             }
-            if (rateContext != null) {
-                cachedBcvRate = rateContext
-            }
-            val catalogSource = publicCatalogSource
-            val categories = if (catalogSource != null) {
-                runCatching { catalogSource.categories(baseUrl) }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            val parts = if (catalogSource != null) {
-                runCatching { catalogSource.products(baseUrl, take = 150).map { it.toPartItem() } }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
+            val brands = catalog.vehicleBrands(baseUrl)
+            val catalogLoad = loadPublicCatalog(baseUrl)
             BackendBootstrapData(
-                parts = parts,
-                vehicleSpecs = emptyList(),
-                categories = categories,
-                bcvRate = rateContext ?: cachedBcvRate
+                parts = catalogLoad.parts,
+                categories = catalogLoad.categories,
+                vehicleBrands = brands,
+                rate = rate,
+                catalogAvailable = catalogLoad.available
             )
         }
+    }
+
+    override suspend fun cachedRate(): RateSnapshot? {
+        cachedRateSnapshot?.let { return it.copy(fromCache = true) }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[RATE_CACHE_KEY] ?: return null
+        return runCatching {
+            json.decodeFromString(RateSnapshot.serializer(), raw).copy(fromCache = true)
+        }.getOrNull()?.also { cachedRateSnapshot = it }
+    }
+
+    override suspend fun fetchVehicleModels(brandId: String): Result<List<VehicleOptionDto>> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { catalog.vehicleModels(getServerBaseUrl(), brandId) }
+    }
+
+    override suspend fun fetchVehicleYears(modelId: String): Result<List<Int>> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { catalog.vehicleYears(getServerBaseUrl(), modelId) }
+    }
+
+    override suspend fun fetchProductPrice(
+        productPublicId: String,
+        quantity: Int
+    ): Result<ProductPriceDto> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val baseUrl = getServerBaseUrl()
+        val token = runCatching { tokenProvider?.currentAccessToken() }.getOrNull()
+        return runCatching { catalog.productPrice(baseUrl, productPublicId, quantity, token) }
     }
 
     override suspend fun searchRemoteByCode(code: String): Result<List<PartItem>> {
@@ -302,75 +318,38 @@ class DefaultKarsysClientRepository(
         }
     }
 
-    override suspend fun searchRemoteCatalog(query: String): Result<List<PartItem>> {
-        val catalogSource = publicCatalogSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val baseUrl = getServerBaseUrl()
-        return runCatching {
-            catalogSource.products(baseUrl, search = query, take = 100).map { it.toPartItem() }
-        }
-    }
-
     override suspend fun searchRemoteByVehicle(
-        brandId: String,
-        modelId: String,
-        year: Int,
-        carId: String?,
-        categoryId: String?,
-        determinantValue: String?
+        request: VehicleSearchRequest
     ): Result<RemoteVehicleSearchOutcome> {
         val catalog = catalogApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val baseUrl = getServerBaseUrl()
-        return runCatching {
-            catalog.searchByVehicle(
-                baseUrl,
-                VehicleSearchRequest(
-                    brandId = brandId,
-                    modelId = modelId,
-                    year = year,
-                    carId = carId,
-                    categoryId = categoryId,
-                    determinantValue = determinantValue
-                )
-            )
+        return runCatching { catalog.searchByVehicle(getServerBaseUrl(), request) }
+    }
+
+    private data class PublicCatalogLoad(
+        val parts: List<PartItem>,
+        val categories: List<PublicCategoryDto>,
+        val available: Boolean
+    )
+
+    private suspend fun loadPublicCatalog(baseUrl: String): PublicCatalogLoad {
+        val source = publicCatalogSource ?: return PublicCatalogLoad(emptyList(), emptyList(), false)
+        return try {
+            val categories = source.categories(baseUrl)
+            val parts = source.products(baseUrl, take = 150).map { it.toPartItem() }
+            PublicCatalogLoad(parts, categories, true)
+        } catch (_: FeatureUnavailableException) {
+            PublicCatalogLoad(emptyList(), emptyList(), false)
+        } catch (_: KarsysGraphQlException) {
+            PublicCatalogLoad(emptyList(), emptyList(), false)
         }
     }
 
-    override suspend fun createRemoteVehicle(
-        profile: CustomerProfile,
-        vehicle: SavedVehicle
-    ): Result<SavedVehicle> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val carId = vehicle.carId
-            ?: return Result.failure(IllegalStateException("Vehículo sin carId de backend."))
-        val partnerId = profile.partnerId
-            ?: return Result.failure(IllegalStateException("El perfil no tiene ficha de cliente (partnerId)."))
-        val baseUrl = getServerBaseUrl()
-
-        return runCatching {
-            withSession { token ->
-                remote.createClientCar(
-                    baseUrl = baseUrl,
-                    partnerId = partnerId,
-                    carId = carId,
-                    publicId = vehicle.publicId,
-                    alias = vehicle.alias,
-                    plate = vehicle.plate,
-                    accessToken = token
-                )
-            }
-        }
-    }
-
-    override suspend fun deleteRemoteVehicle(vehicle: SavedVehicle): Result<Unit> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val backendId = vehicle.backendId ?: return Result.success(Unit)
-        val baseUrl = getServerBaseUrl()
-        return runCatching {
-            withSession { token -> remote.deactivateClientCar(baseUrl, backendId, token) }
+    private suspend fun writeCachedRate(snapshot: RateSnapshot) {
+        cachedRateSnapshot = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[RATE_CACHE_KEY] = json.encodeToString(RateSnapshot.serializer(), snapshot)
         }
     }
 
@@ -511,20 +490,16 @@ class DefaultKarsysClientRepository(
             username = session.username
         )
 
+        val tokens = tokenProvider
+        if (session.hasRemoteTokens && tokens != null) {
+            val token = runCatching { tokens.currentAccessToken() }.getOrNull()
+            if (token == null) return null
+        }
+
         if (session.hasRemoteTokens && profileApi != null) {
             profile = profileFromBackend() ?: profile
             val current = sessionRepository.sessionFlow.first()
             if (!current.isAuthenticated || current.userId != session.userId) return null
-        }
-
-        if (session.hasRemoteTokens && remoteDataSource != null) {
-            val workspace = runCatching { loadRemoteWorkspace(profile) }.getOrNull()
-            val current = sessionRepository.sessionFlow.first()
-            if (!current.isAuthenticated || current.userId != session.userId) return null
-            if (workspace != null) {
-                persistWorkspace(profile.publicId, workspace)
-                return profile to workspace
-            }
         }
 
         val stored = readWorkspace(profile.publicId)
@@ -770,19 +745,9 @@ class DefaultKarsysClientRepository(
         }
     }
 
-    /**
-     * Vehículos desde el backend (si responde) sobre el workspace local, que conserva los
-     * pedidos y el historial de recompra del dispositivo.
-     */
+    /** Workspace local: vehículos, recompra y pedidos viven solo en el dispositivo. */
     private suspend fun loadRemoteWorkspace(profile: CustomerProfile): PersistedCustomerWorkspace {
-        val local = readWorkspace(profile.publicId) ?: PersistedCustomerWorkspace()
-        val remote = remoteDataSource ?: return local
-        val partnerId = profile.partnerId ?: return local
-        val baseUrl = getServerBaseUrl()
-        val vehicles = runCatching {
-            withSession { token -> remote.fetchClientCars(baseUrl, partnerId, token) }
-        }.getOrNull()
-        return if (vehicles != null) local.copy(vehicles = vehicles) else local
+        return readWorkspace(profile.publicId) ?: PersistedCustomerWorkspace()
     }
 
     private suspend fun readWorkspace(userId: String): PersistedCustomerWorkspace? {
@@ -898,6 +863,8 @@ class DefaultKarsysClientRepository(
 
         internal fun profileCacheKey(userId: String) =
             stringPreferencesKey("karsys_profile_$userId")
+
+        private val RATE_CACHE_KEY = stringPreferencesKey("karsys_current_rate")
 
         internal fun deriveValidUsername(
             explicitUsername: String,
