@@ -1,5 +1,6 @@
 package com.example.promo70.data.remote
 
+import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
@@ -33,7 +34,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * Cumple RN-19 y RN-24: nunca solicita ni almacena `costUsd`, márgenes ni ubicaciones de almacén.
  */
 class KarsysRemoteDataSource(
-    private val client: KarsysGraphQlClient = KarsysGraphQlClient()
+    private val client: KarsysGraphQlClient = KarsysGraphQlClient(),
+    private val authApi: KarsysAuthApi = KarsysAuthApi(client)
 ) {
 
     suspend fun checkReadiness(baseUrl: String): Boolean = client.checkReadiness(baseUrl)
@@ -47,18 +49,7 @@ class KarsysRemoteDataSource(
         login: String,
         password: String
     ): RemoteSessionBundle {
-        val vars = buildJsonObject {
-            put("input", buildJsonObject {
-                put("login", login.trim())
-                put("password", password)
-            })
-        }
-        val payload = client.execute(
-            baseUrl = baseUrl,
-            query = LOGIN_MUTATION,
-            variables = vars,
-            deserializer = LoginMutationData.serializer()
-        ).login
+        val payload = authApi.login(baseUrl, login, password)
 
         val userRecord = findUserByPublicId(baseUrl, payload.user.id, payload.accessToken)
         var partner = userRecord?.partner
@@ -101,21 +92,8 @@ class KarsysRemoteDataSource(
             "PARTICULAR"
         }
 
-        val vars = buildJsonObject {
-            put("input", buildJsonObject {
-                put("username", username.trim().lowercase())
-                put("email", cleanEmail)
-                put("fullName", cleanName)
-                put("password", password)
-            })
-        }
-
-        val payload = client.execute(
-            baseUrl = baseUrl,
-            query = REGISTER_MUTATION,
-            variables = vars,
-            deserializer = RegisterMutationData.serializer()
-        ).register
+        authApi.register(baseUrl, username, cleanEmail, cleanName, password)
+        val payload = authApi.login(baseUrl, cleanEmail, password)
 
         val userRecord = findUserByPublicId(baseUrl, payload.user.id, payload.accessToken)
         val partner = ensurePartner(
@@ -1085,40 +1063,6 @@ class KarsysRemoteDataSource(
             df.timeZone = TimeZone.getTimeZone("UTC")
             return df.format(Date())
         }
-
-        private const val LOGIN_MUTATION = """
-            mutation Login(${"$"}input: LoginInput!) {
-              login(input: ${"$"}input) {
-                accessToken
-                expiresIn
-                user {
-                  id
-                  username
-                  email
-                  fullName
-                  emailVerified
-                  roles
-                }
-              }
-            }
-        """
-
-        private const val REGISTER_MUTATION = """
-            mutation Register(${"$"}input: RegisterInput!) {
-              register(input: ${"$"}input) {
-                accessToken
-                expiresIn
-                user {
-                  id
-                  username
-                  email
-                  fullName
-                  emailVerified
-                  roles
-                }
-              }
-            }
-        """
 
         private const val FIND_USER_BY_PUBLIC_ID_QUERY = """
             query FindUserByPublicId(${"$"}publicId: String!) {

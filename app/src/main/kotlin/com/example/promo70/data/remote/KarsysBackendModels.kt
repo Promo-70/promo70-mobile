@@ -40,32 +40,6 @@ typealias ScalarString = @Serializable(with = FlexibleStringSerializer::class) S
 // =========================================================================
 
 @Serializable
-data class AuthUserDto(
-    val id: String,
-    val username: String,
-    val email: String,
-    val fullName: String,
-    val emailVerified: Boolean = false,
-    val roles: List<String> = emptyList()
-)
-
-@Serializable
-data class AuthPayloadDto(
-    val accessToken: String,
-    val expiresIn: Int,
-    val user: AuthUserDto
-)
-
-@Serializable
-data class LoginMutationData(val login: AuthPayloadDto)
-
-@Serializable
-data class RegisterMutationData(val register: AuthPayloadDto)
-
-@Serializable
-data class MeQueryData(val me: AuthUserDto)
-
-@Serializable
 data class PartnerDto(
     val id: ScalarString,
     val publicId: String,
