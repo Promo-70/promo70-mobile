@@ -147,7 +147,9 @@ class KarsysClientViewModel(
             val existingSession = repository.sessionFlow.first()
             if (existingSession.isAuthenticated) {
                 val restored = repository.restoreAuthenticatedWorkspace(existingSession)
-                if (restored != null) {
+                if (restored == null) {
+                    clearCustomerState(toast = "Tu sesión expiró. Inicia sesión de nuevo.")
+                } else {
                     val (profile, workspace) = restored
                     _uiState.update {
                         it.copy(
@@ -1082,7 +1084,10 @@ class KarsysClientViewModel(
                     when (err.code) {
                         "EMAIL_NOT_VERIFIED" -> it.copy(
                             authErrorMessage = err.message,
-                            authNotice = AuthNotice.VerificationPending(emailOrPhone.trim().lowercase(), true)
+                            authNotice = AuthNotice.VerificationPending(
+                                email = emailOrPhone.trim().lowercase().takeIf { value -> value.contains("@") }.orEmpty(),
+                                verificationSent = true
+                            )
                         )
                         "ACCOUNT_LOCKED" -> it.copy(authErrorMessage = formatAccountLocked(err.lockedUntil))
                         else -> it.copy(authErrorMessage = formatAuthException(err))
@@ -1241,8 +1246,15 @@ class KarsysClientViewModel(
     }
 
     fun resendVerificationEmail(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (!cleanEmail.contains("@")) {
+            _uiState.update {
+                it.copy(authErrorMessage = DomainErrorCode.MISSING_LOGIN_CREDENTIALS.formatWithDetail("Ingresa el correo de tu cuenta."))
+            }
+            return
+        }
         viewModelScope.launch {
-            repository.resendVerificationEmail(email.trim().lowercase())
+            repository.resendVerificationEmail(cleanEmail)
                 .onSuccess {
                     _uiState.update {
                         it.copy(toastMessage = "Si la cuenta existe y no está confirmada, te enviamos un nuevo enlace.")

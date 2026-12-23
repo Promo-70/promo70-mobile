@@ -1,5 +1,6 @@
 package com.example.promo70.data.repository
 
+import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.repository.DefaultKarsysClientRepository.Companion.pendingPartnerKey
 import com.example.promo70.model.AuthSession
@@ -156,6 +157,96 @@ class KarsysClientRepositoryAuthTest {
         assertEquals(1, server.requestCount)
         assertFalse(server.takeRequest().body?.utf8().orEmpty().contains("Register"))
         assertFalse(sessionRepository.sessionFlow.first().hasRemoteTokens)
+    }
+
+    private fun refreshResponse(access: String, refresh: String) = MockResponse(
+        code = 200,
+        body = """
+            {"data":{"refreshToken":{"accessToken":"$access","expiresIn":3600,"refreshToken":"$refresh","refreshExpiresIn":2592000,
+              "user":{"id":"019b-user","username":"ana","email":"ana@example.test","fullName":"Ana Pérez",
+                      "emailVerified":true,"roles":[],"partnerId":"42"}}}}
+        """.trimIndent()
+    )
+
+    private fun remoteRepository(sessionRepository: SessionRepository) = DefaultKarsysClientRepository(
+        sessionRepository = sessionRepository,
+        remoteDataSource = KarsysRemoteDataSource(),
+        authApi = KarsysAuthApi()
+    )
+
+    @Test
+    fun signOut_withExpiredAccessToken_refreshesThenLogsOutWithNewRefreshToken() = runTest {
+        val sessionRepository = InMemorySessionRepository(
+            remoteSession().copy(expiresAtEpochMillis = System.currentTimeMillis() - 1_000L)
+        )
+        val repo = repository(sessionRepository)
+        server.enqueue(refreshResponse(access = "a2", refresh = "r2"))
+        server.enqueue(MockResponse(code = 200, body = """{"data":{"logout":true}}"""))
+
+        repo.signOut()
+
+        assertTrue(server.takeRequest().body?.utf8().orEmpty().contains("RefreshToken"))
+        val logout = server.takeRequest()
+        assertEquals("Bearer a2", logout.headers["Authorization"])
+        assertTrue(logout.body?.utf8().orEmpty().contains("\"refreshToken\":\"r2\""))
+        assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
+    }
+
+    @Test
+    fun login_loadsRemoteVehiclesWithNewToken() = runTest {
+        val sessionRepository = InMemorySessionRepository()
+        val repo = remoteRepository(sessionRepository).also { it.setServerBaseUrl(baseUrl) }
+        server.enqueue(loginResponse())
+        server.enqueue(MockResponse(code = 200, body = """{"data":{"clientCars":[]}}"""))
+
+        repo.signInWithCredentials("ana@example.test", "clave-segura-1")
+
+        server.takeRequest()
+        assertEquals("Bearer a1", server.takeRequest().headers["Authorization"])
+    }
+
+    @Test
+    fun restore_refreshRejected_returnsNull() = runTest {
+        val sessionRepository = InMemorySessionRepository(
+            remoteSession().copy(partnerId = "42", expiresAtEpochMillis = System.currentTimeMillis() - 1_000L)
+        )
+        val repo = remoteRepository(sessionRepository).also { it.setServerBaseUrl(baseUrl) }
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"errors":[{"message":"Sesión inválida","extensions":{"code":"UNAUTHENTICATED","reason":"REUSED"}}]}"""
+            )
+        )
+
+        val restored = repo.restoreAuthenticatedWorkspace(sessionRepository.sessionFlow.first())
+
+        assertEquals(null, restored)
+        assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
+    }
+
+    @Test
+    fun restore_expiredRefreshToken_clearsWithoutNetwork() = runTest {
+        val sessionRepository = InMemorySessionRepository(
+            remoteSession().copy(refreshExpiresAtEpochMillis = System.currentTimeMillis() - 1_000L)
+        )
+        val repo = remoteRepository(sessionRepository).also { it.setServerBaseUrl(baseUrl) }
+
+        val restored = repo.restoreAuthenticatedWorkspace(sessionRepository.sessionFlow.first())
+
+        assertEquals(null, restored)
+        assertEquals(0, server.requestCount)
+        assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
+    }
+
+    @Test
+    fun restore_legacyRemoteSessionWithoutRefreshToken_clears() = runTest {
+        val sessionRepository = InMemorySessionRepository(remoteSession().copy(refreshToken = null))
+        val repo = remoteRepository(sessionRepository).also { it.setServerBaseUrl(baseUrl) }
+
+        val restored = repo.restoreAuthenticatedWorkspace(sessionRepository.sessionFlow.first())
+
+        assertEquals(null, restored)
+        assertFalse(sessionRepository.sessionFlow.first().isAuthenticated)
     }
 
     private fun remoteSession() = AuthSession(

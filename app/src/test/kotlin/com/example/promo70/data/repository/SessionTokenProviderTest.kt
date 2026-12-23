@@ -174,6 +174,29 @@ class SessionTokenProviderTest {
     }
 
     @Test
+    fun refreshServiceUnavailable_keepsSession() = runTest {
+        val repo = InMemorySessionRepository(session(expiresInMillis = -1L))
+        val tokens = provider(repo)
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"errors":[{"message":"Servicio no disponible","extensions":{"code":"SERVICE_UNAVAILABLE"}}]}"""
+            )
+        )
+
+        try {
+            tokens.currentAccessToken()
+            fail("Se esperaba KarsysGraphQlException")
+        } catch (ex: KarsysGraphQlException) {
+            assertEquals("SERVICE_UNAVAILABLE", ex.code)
+        }
+
+        val stored = repo.sessionFlow.first()
+        assertEquals("r1", stored.refreshToken)
+        assertTrue(stored.hasRemoteTokens)
+    }
+
+    @Test
     fun networkErrorOnRefresh_keepsSession() = runTest {
         val repo = InMemorySessionRepository(session(expiresInMillis = -1L))
         val tokens = provider(repo)

@@ -917,20 +917,37 @@ fun AuthModalSheet(
 
         when (authNotice) {
             is AuthNotice.VerificationPending -> {
+                var resendEmail by remember(authNotice) { mutableStateOf(authNotice.email) }
                 OrderInfoNoteBox(
                     title = "Confirma tu correo:",
-                    text = if (authNotice.verificationSent) {
-                        "Te enviamos un enlace a ${authNotice.email}. Confírmalo y luego inicia sesión."
-                    } else {
-                        "No pudimos enviar el correo de confirmación. Toca «Reenviar correo»."
+                    text = when {
+                        authNotice.email.isBlank() ->
+                            "Tu cuenta aún no está confirmada. Escribe tu correo para reenviar el enlace."
+                        authNotice.verificationSent ->
+                            "Te enviamos un enlace a ${authNotice.email}. Confírmalo y luego inicia sesión."
+                        else -> "No pudimos enviar el correo de confirmación. Toca «Reenviar correo»."
                     },
                     containerColor = KarsysSurfacePrimarySoft,
                     borderColor = KarsysBorderPrimary,
                     textColor = KarsysBlack,
                     titleColor = KarsysTurquoise
                 )
+                if (authNotice.email.isBlank()) {
+                    OutlinedTextField(
+                        value = resendEmail,
+                        onValueChange = {
+                            resendEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 OutlinedButton(
-                    onClick = { onResendVerification(authNotice.email) },
+                    onClick = { onResendVerification(resendEmail) },
                     enabled = !isOffline,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),

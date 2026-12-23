@@ -340,9 +340,9 @@ class DefaultKarsysClientRepository(
             }.getOrNull()
             if (payload != null) {
                 val profile = payloadToProfile(payload, demoKey = demoKey)
+                saveRemoteSession(profile, payload)
                 val workspace = loadRemoteWorkspace(profile)
                 persistWorkspace(profile.publicId, workspace)
-                saveRemoteSession(profile, payload)
                 return profile to workspace
             }
         }
@@ -366,9 +366,9 @@ class DefaultKarsysClientRepository(
         if (auth != null) {
             val payload = auth.login(getServerBaseUrl(), emailOrPhone, password)
             val profile = payloadToProfile(payload)
+            saveRemoteSession(profile, payload)
             val workspace = loadRemoteWorkspace(profile)
             persistWorkspace(profile.publicId, workspace)
-            saveRemoteSession(profile, payload)
             return profile to workspace
         }
 
@@ -438,6 +438,10 @@ class DefaultKarsysClientRepository(
         session: AuthSession
     ): Pair<CustomerProfile, PersistedCustomerWorkspace>? {
         if (!session.isAuthenticated || session.userId.isNullOrBlank()) return null
+        if (tokenProvider?.isSessionUnrecoverable() == true) {
+            sessionRepository.clearSession()
+            return null
+        }
 
         val accountType = session.accountType?.let { raw ->
             AccountType.entries.firstOrNull { it.name == raw }
@@ -457,6 +461,8 @@ class DefaultKarsysClientRepository(
 
         if (session.hasRemoteTokens && remoteDataSource != null) {
             val workspace = runCatching { loadRemoteWorkspace(profile) }.getOrNull()
+            val current = sessionRepository.sessionFlow.first()
+            if (!current.isAuthenticated || current.userId != session.userId) return null
             if (workspace != null) {
                 persistWorkspace(profile.publicId, workspace)
                 return profile to workspace
@@ -493,12 +499,20 @@ class DefaultKarsysClientRepository(
     override suspend fun signOut() {
         val session = sessionRepository.sessionFlow.first()
         val auth = authApi
-        if (auth != null && session.hasRemoteTokens) {
-            runCatching {
-                auth.logout(getServerBaseUrl(), session.accessToken!!, session.refreshToken!!)
+        try {
+            if (auth != null && session.hasRemoteTokens) {
+                runCatching {
+                    withSession { token ->
+                        val refreshToken = sessionRepository.sessionFlow.first().refreshToken
+                        if (token != null && refreshToken != null) {
+                            auth.logout(getServerBaseUrl(), token, refreshToken)
+                        }
+                    }
+                }
             }
+        } finally {
+            sessionRepository.clearSession()
         }
-        sessionRepository.clearSession()
     }
 
     override suspend fun signOutEverywhere(): Result<Unit> {

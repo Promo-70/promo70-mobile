@@ -5,6 +5,7 @@ import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.InMemorySessionRepository
 import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.data.repository.PersistedCustomerWorkspace
+import com.example.promo70.model.AuthSession
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.RegistrationOutcome
@@ -165,6 +166,40 @@ class KarsysClientViewModelAuthTest {
 
         assertTrue(viewModel.uiState.value.isGuest)
         assertEquals("Tu sesión expiró. Inicia sesión de nuevo.", viewModel.uiState.value.toastMessage)
+    }
+
+    @Test
+    fun restore_sessionRejected_endsAsGuestWithToast() = runTest {
+        val storedSession = AuthSession(accessToken = "a1", refreshToken = "r1", userId = "019b-user", customerName = "Ana")
+        val repo = object : KarsysClientRepository by FakeAuthRepository(
+            DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository(storedSession))
+        ) {
+            override suspend fun restoreAuthenticatedWorkspace(session: AuthSession) = null
+        }
+
+        val viewModel = createViewModel(repo)
+
+        assertTrue(viewModel.uiState.value.isGuest)
+        assertEquals("Tu sesión expiró. Inicia sesión de nuevo.", viewModel.uiState.value.toastMessage)
+    }
+
+    @Test
+    fun login_emailNotVerifiedWithUsername_requiresEmailForResend() = runTest {
+        val repo = FakeAuthRepository().apply {
+            loginError = KarsysGraphQlException("Confirma tu correo antes de iniciar sesión.", code = "EMAIL_NOT_VERIFIED")
+        }
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("ana.perez", "clave-segura-1")
+        assertEquals(AuthNotice.VerificationPending("", true), viewModel.uiState.value.authNotice)
+
+        viewModel.resendVerificationEmail("ana.perez")
+        assertTrue(repo.resendRequests.isEmpty())
+        assertEquals("[VAL-001] Ingresa el correo de tu cuenta.", viewModel.uiState.value.authErrorMessage)
+
+        viewModel.resendVerificationEmail("ana@example.test")
+        assertEquals(listOf("ana@example.test"), repo.resendRequests)
     }
 
     @Test

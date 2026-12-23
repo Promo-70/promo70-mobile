@@ -2,6 +2,7 @@ package com.example.promo70.data.repository
 
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.auth.KarsysAuthApi
+import com.example.promo70.model.AuthSession
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -41,6 +42,20 @@ class SessionTokenProvider(
     }
 
     /**
+     * Indica si la sesión guardada ya no puede recuperarse sin volver a iniciar sesión: el refresh
+     * token venció, o es una sesión remota de una versión anterior que no guardaba refresh token.
+     */
+    suspend fun isSessionUnrecoverable(): Boolean {
+        val session = sessionRepository.sessionFlow.first()
+        if (!session.isAuthenticated) return false
+        val accessToken = session.accessToken.orEmpty()
+        if (accessToken.startsWith(AuthSession.DEMO_ACCESS_TOKEN_PREFIX)) return false
+        if (session.refreshToken.isNullOrBlank()) return true
+        val refreshExpiresAt = session.refreshExpiresAtEpochMillis ?: return false
+        return refreshExpiresAt <= nowMillis()
+    }
+
+    /**
      * Ejecuta [block] con el token actual. Si el backend responde `UNAUTHENTICATED`, refresca una
      * sola vez y reintenta una sola vez.
      */
@@ -66,8 +81,10 @@ class SessionTokenProvider(
         val payload = try {
             authApi.refresh(baseUrlProvider(), refreshToken)
         } catch (ex: KarsysGraphQlException) {
-            sessionRepository.clearSession()
-            expiredEvents.tryEmit(Unit)
+            if (ex.code == UNAUTHENTICATED) {
+                sessionRepository.clearSession()
+                expiredEvents.tryEmit(Unit)
+            }
             throw ex
         }
 
