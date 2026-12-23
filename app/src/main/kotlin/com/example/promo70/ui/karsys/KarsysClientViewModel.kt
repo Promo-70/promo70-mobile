@@ -6,12 +6,14 @@ import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.remote.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.data.repository.PersistedCustomerWorkspace
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.DomainErrorCode
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.ActiveVehicleFilter
@@ -20,6 +22,7 @@ import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
+import com.example.promo70.model.ProfileSnapshot
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
@@ -159,6 +162,7 @@ class KarsysClientViewModel(
                             orders = workspace.orders
                         )
                     }
+                    refreshProfileIntoState()
                 }
             }
         }
@@ -244,7 +248,8 @@ class KarsysClientViewModel(
                 activeModal = KarsysActiveModal.None,
                 authErrorMessage = null,
                 authNotice = null,
-                addVehicleVariantError = null
+                addVehicleVariantError = null,
+                profileForm = null
             )
         }
     }
@@ -1008,6 +1013,7 @@ class KarsysClientViewModel(
             openAuthModal(pendingAction = null, initialTab = AuthSheetTab.LOGIN)
         } else {
             _uiState.update { it.copy(activeModal = KarsysActiveModal.AccountProfile) }
+            viewModelScope.launch { refreshProfileIntoState() }
         }
     }
 
@@ -1047,6 +1053,7 @@ class KarsysClientViewModel(
                     pendingAction = pendingAction,
                     isNewAccount = false
                 )
+                refreshProfileIntoState()
             } catch (err: Exception) {
                 _uiState.update {
                     it.copy(authErrorMessage = formatAuthException(err))
@@ -1079,6 +1086,7 @@ class KarsysClientViewModel(
                     pendingAction = pendingAction,
                     isNewAccount = false
                 )
+                refreshProfileIntoState()
             } catch (err: KarsysGraphQlException) {
                 _uiState.update {
                     when (err.code) {
@@ -1230,6 +1238,79 @@ class KarsysClientViewModel(
         }
     }
 
+    fun startProfileEdit() {
+        val customer = _uiState.value.customer ?: return
+        _uiState.update {
+            it.copy(
+                profileForm = ProfileFormState(
+                    taxId = customer.documentId,
+                    name = customer.name,
+                    contactEmail = customer.contactEmail,
+                    phone = customer.phone,
+                    address = customer.address
+                )
+            )
+        }
+    }
+
+    fun updateProfileForm(transform: (ProfileFormState) -> ProfileFormState) {
+        val current = _uiState.value.profileForm ?: return
+        _uiState.update { it.copy(profileForm = transform(current)) }
+    }
+
+    fun cancelProfileEdit() {
+        _uiState.update { it.copy(profileForm = null) }
+    }
+
+    fun saveProfile() {
+        val customer = _uiState.value.customer ?: return
+        val form = _uiState.value.profileForm ?: return
+        if (form.isSaving) return
+
+        val update = MyPartnerUpdate(
+            taxId = form.taxId.takeIf { it != customer.documentId },
+            name = form.name.takeIf { it != customer.name },
+            email = form.contactEmail.takeIf { it != customer.contactEmail },
+            phone = form.phone.takeIf { it != customer.phone },
+            address = form.address.takeIf { it != customer.address }
+        )
+        if (update == MyPartnerUpdate()) {
+            cancelProfileEdit()
+            return
+        }
+
+        _uiState.update { it.copy(profileForm = form.copy(isSaving = true, fieldErrors = emptyMap())) }
+        viewModelScope.launch {
+            repository.updateProfile(update)
+                .onSuccess { snapshot ->
+                    applyProfileSnapshot(snapshot)
+                    _uiState.update { it.copy(profileForm = null, toastMessage = "Perfil actualizado") }
+                }
+                .onFailure { err ->
+                    val graphQl = err as? KarsysGraphQlException
+                    val field = graphQl?.field
+                    if (graphQl != null && field != null && (graphQl.code == "VAL-001" || graphQl.code == "CONFLICT")) {
+                        _uiState.update { state ->
+                            val currentForm = state.profileForm ?: return@update state
+                            state.copy(
+                                profileForm = currentForm.copy(
+                                    isSaving = false,
+                                    fieldErrors = mapOf(field to graphQl.message)
+                                )
+                            )
+                        }
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(
+                                profileForm = state.profileForm?.copy(isSaving = false),
+                                toastMessage = formatAuthException(err)
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
     fun signOut() {
         viewModelScope.launch {
             repository.signOut()
@@ -1285,6 +1366,28 @@ class KarsysClientViewModel(
         _uiState.update { it.copy(authNotice = null) }
     }
 
+    private suspend fun refreshProfileIntoState() {
+        repository.loadProfile().onSuccess { applyProfileSnapshot(it) }
+    }
+
+    private fun applyProfileSnapshot(snapshot: ProfileSnapshot) {
+        val label = if (snapshot.fromCache) formatProfileUpdatedAt(snapshot.updatedAtEpochMillis) else null
+        _uiState.update {
+            it.copy(
+                customer = snapshot.profile,
+                permissions = snapshot.permissions,
+                profileUpdatedAtLabel = label
+            )
+        }
+    }
+
+    private fun formatProfileUpdatedAt(epochMillis: Long): String {
+        val zone = timeZone
+        return SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).apply {
+            this.timeZone = zone
+        }.format(Date(epochMillis))
+    }
+
     private fun clearCustomerState(toast: String) {
         _uiState.update { state ->
             val nextFilter = if (state.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
@@ -1301,7 +1404,10 @@ class KarsysClientViewModel(
                 vehicleSearchParts = if (nextFilter == null) null else state.vehicleSearchParts,
                 activeModal = KarsysActiveModal.None,
                 activeTab = KarsysBottomTab.CATALOG,
-                toastMessage = toast
+                toastMessage = toast,
+                permissions = PermissionSet.NONE,
+                profileUpdatedAtLabel = null,
+                profileForm = null
             )
         }
     }

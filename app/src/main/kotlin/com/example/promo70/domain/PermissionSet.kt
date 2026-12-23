@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  * - comodín por segmento (`*.*.read` concede la acción `read` en cualquier código de tres segmentos).
  */
 @Serializable
-data class PermissionSet(val codes: Set<String>) {
+data class PermissionSet(val codes: Set<String> = emptySet()) {
 
     fun allows(code: String): Boolean = codes.any { granted -> matches(granted, code) }
 

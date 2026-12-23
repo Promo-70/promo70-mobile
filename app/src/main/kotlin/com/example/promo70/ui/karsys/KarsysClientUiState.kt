@@ -3,6 +3,7 @@ package com.example.promo70.ui.karsys
 import com.example.promo70.BuildConfig
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.model.ActiveVehicleFilter
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
@@ -133,6 +134,19 @@ sealed interface KarsysActiveModal {
 }
 
 /**
+ * Formulario de edición de la ficha de partner (`updateMyPartner`).
+ */
+data class ProfileFormState(
+    val taxId: String,
+    val name: String,
+    val contactEmail: String,
+    val phone: String,
+    val address: String,
+    val isSaving: Boolean = false,
+    val fieldErrors: Map<String, String> = emptyMap()
+)
+
+/**
  * Estado inmutable de la interfaz de usuario para el flujo de clientes de Karsys Motriz (UDF).
  */
 data class KarsysClientUiState(
@@ -167,7 +181,10 @@ data class KarsysClientUiState(
     val authErrorMessage: String? = null,
     val authNotice: AuthNotice? = null,
     val addVehicleVariantError: String? = null,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val permissions: PermissionSet = PermissionSet.NONE,
+    val profileUpdatedAtLabel: String? = null,
+    val profileForm: ProfileFormState? = null
 ) {
     val isOffline: Boolean
         get() = !isNetworkConnected

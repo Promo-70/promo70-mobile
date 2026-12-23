@@ -88,6 +88,7 @@ import com.example.promo70.ui.karsys.KarsysActiveModal
 import com.example.promo70.ui.karsys.KarsysClientUiState
 import com.example.promo70.ui.karsys.PartCompatibilityStatus
 import com.example.promo70.ui.karsys.PendingAuthAction
+import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.theme.KarsysBlack
 import com.example.promo70.ui.theme.KarsysBorderDefault
 import com.example.promo70.ui.theme.KarsysBorderHairline
@@ -1279,9 +1280,14 @@ fun AccountProfileModalSheet(
     uiState: KarsysClientUiState,
     onDismiss: () -> Unit,
     onSignOut: () -> Unit,
-    onSignOutEverywhere: () -> Unit = {}
+    onSignOutEverywhere: () -> Unit = {},
+    onStartProfileEdit: () -> Unit = {},
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
+    onSaveProfile: () -> Unit = {},
+    onCancelProfileEdit: () -> Unit = {}
 ) {
     val customer = uiState.customer ?: return
+    val form = uiState.profileForm
     KarsysSheetContainer(
         title = "Perfil del cliente",
         onDismiss = onDismiss
@@ -1308,10 +1314,45 @@ fun AccountProfileModalSheet(
                 color = KarsysBlack
             )
             Text(
-                text = "Documento: ${customer.documentId} · ${customer.email}",
+                text = "Documento: ${customer.documentId.ifBlank { "Sin registrar" }}",
                 fontSize = 12.sp,
                 color = KarsysTextSecondary
             )
+            Text(
+                text = "Correo de la cuenta: ${customer.email}",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+            if (customer.contactEmail.isNotBlank()) {
+                Text(
+                    text = "Correo de contacto: ${customer.contactEmail}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            if (customer.phone.isNotBlank()) {
+                Text(
+                    text = "Teléfono: ${customer.phone}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            if (customer.address.isNotBlank()) {
+                Text(
+                    text = "Dirección: ${customer.address}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            uiState.profileUpdatedAtLabel?.let { label ->
+                Text(
+                    text = "Actualizado: $label",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysBurgundy,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
+            }
             Text(
                 text = "Sesión resguardada con AES-256-GCM (Android Keystore + DataStore)",
                 fontSize = 10.5.sp,
@@ -1324,6 +1365,49 @@ fun AccountProfileModalSheet(
                 fontSize = 11.5.sp,
                 color = KarsysTextSecondary
             )
+        }
+
+        if (form != null) {
+            ProfileEditFields(
+                accountEmail = customer.email,
+                form = form,
+                onProfileFormChange = onProfileFormChange
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancelProfileEdit,
+                    enabled = !form.isSaving,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, KarsysBorderDefault)
+                ) {
+                    Text("Cancelar", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onSaveProfile,
+                    enabled = !form.isSaving && !uiState.isOffline,
+                    modifier = Modifier.weight(1.3f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text(if (form.isSaving) "Guardando…" else "Guardar", fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (customer.demoKey == null) {
+            OutlinedButton(
+                onClick = onStartProfileEdit,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Editar perfil", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
         }
 
         Row(
@@ -1364,6 +1448,82 @@ fun AccountProfileModalSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileEditFields(
+    accountEmail: String,
+    form: ProfileFormState,
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit
+) {
+    FieldLabel("Correo de la cuenta")
+    OutlinedTextField(
+        value = accountEmail,
+        onValueChange = {},
+        readOnly = true,
+        enabled = false,
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    ProfileFormField(
+        label = "RIF / cédula",
+        value = form.taxId,
+        error = form.fieldErrors["taxId"],
+        onValueChange = { value -> onProfileFormChange { it.copy(taxId = value) } }
+    )
+    ProfileFormField(
+        label = "Nombre",
+        value = form.name,
+        error = form.fieldErrors["name"],
+        onValueChange = { value -> onProfileFormChange { it.copy(name = value) } }
+    )
+    ProfileFormField(
+        label = "Correo de contacto",
+        value = form.contactEmail,
+        error = form.fieldErrors["email"],
+        onValueChange = { value -> onProfileFormChange { it.copy(contactEmail = value) } }
+    )
+    ProfileFormField(
+        label = "Teléfono",
+        value = form.phone,
+        error = form.fieldErrors["phone"],
+        onValueChange = { value -> onProfileFormChange { it.copy(phone = value) } }
+    )
+    ProfileFormField(
+        label = "Dirección",
+        value = form.address,
+        error = form.fieldErrors["address"],
+        onValueChange = { value -> onProfileFormChange { it.copy(address = value) } }
+    )
+}
+
+@Composable
+private fun ProfileFormField(
+    label: String,
+    value: String,
+    error: String?,
+    onValueChange: (String) -> Unit
+) {
+    FieldLabel(label)
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        isError = error != null,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (error != null) {
+        Text(
+            text = error,
+            color = KarsysBurgundy,
+            fontSize = 11.5.sp,
+            modifier = Modifier.padding(top = 2.dp)
+        )
     }
 }
 

@@ -48,6 +48,7 @@ import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
+import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.karsys.components.AccountProfileModalSheet
 import com.example.promo70.ui.karsys.components.ActiveVehicleFilterCard
 import com.example.promo70.ui.karsys.components.AddVehicleModalSheet
@@ -168,6 +169,10 @@ fun KarsysClientScreen(
         onResendVerification = viewModel::resendVerificationEmail,
         onRequestPasswordReset = viewModel::requestPasswordReset,
         onSignOutEverywhere = viewModel::signOutEverywhere,
+        onStartProfileEdit = viewModel::startProfileEdit,
+        onProfileFormChange = viewModel::updateProfileForm,
+        onSaveProfile = viewModel::saveProfile,
+        onCancelProfileEdit = viewModel::cancelProfileEdit,
         presentationMode = presentationMode,
         modifier = modifier
     )
@@ -235,6 +240,10 @@ fun KarsysClientScreenContent(
     onResendVerification: (String) -> Unit = {},
     onRequestPasswordReset: (String) -> Unit = {},
     onSignOutEverywhere: () -> Unit = {},
+    onStartProfileEdit: () -> Unit = {},
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
+    onSaveProfile: () -> Unit = {},
+    onCancelProfileEdit: () -> Unit = {},
     presentationMode: Boolean = true
 ) {
     Scaffold(
@@ -439,7 +448,11 @@ fun KarsysClientScreenContent(
                     uiState = uiState,
                     onDismiss = onCloseModal,
                     onSignOut = onSignOut,
-                    onSignOutEverywhere = onSignOutEverywhere
+                    onSignOutEverywhere = onSignOutEverywhere,
+                    onStartProfileEdit = onStartProfileEdit,
+                    onProfileFormChange = onProfileFormChange,
+                    onSaveProfile = onSaveProfile,
+                    onCancelProfileEdit = onCancelProfileEdit
                 )
             }
         }

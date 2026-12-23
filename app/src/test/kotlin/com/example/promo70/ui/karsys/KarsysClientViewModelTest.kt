@@ -2,11 +2,14 @@ package com.example.promo70.ui.karsys
 
 import com.example.promo70.data.remote.BcvRateContext
 import com.example.promo70.data.remote.KarsysGraphQlException
+import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.BackendBootstrapData
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.InMemorySessionRepository
 import com.example.promo70.data.repository.KarsysClientRepository
+import com.example.promo70.data.repository.PersistedCustomerWorkspace
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantInputMode
@@ -15,10 +18,13 @@ import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.ProfileSnapshot
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.VehicleCarVariant
 import com.example.promo70.model.VehicleFilterSource
 import com.example.promo70.model.VehicleModelSpec
+import java.util.Calendar
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -530,5 +536,135 @@ class KarsysClientViewModelTest {
         assertEquals(PartCategory.ALL, reset.activeCategory)
         assertEquals(KarsysActiveModal.None, reset.activeModal)
         assertEquals(3, reset.filteredCatalogParts.size)
+    }
+
+    private val sampleProfile = CustomerProfile(
+        publicId = "019b-user",
+        name = "Ana Pérez",
+        accountType = AccountType.PARTICULAR,
+        documentId = "V12345678",
+        email = "ana@example.test",
+        partnerId = "42",
+        contactEmail = "contacto@example.test",
+        phone = "0414-0000000",
+        address = "Barquisimeto"
+    )
+
+    private class FakeProfileRepository(
+        private val profile: CustomerProfile,
+        var snapshot: ProfileSnapshot,
+        var updateError: Exception? = null
+    ) : KarsysClientRepository by DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository()) {
+        var lastUpdate: MyPartnerUpdate? = null
+
+        override suspend fun signInWithCredentials(
+            emailOrPhone: String,
+            password: String
+        ): Pair<CustomerProfile, PersistedCustomerWorkspace> = profile to PersistedCustomerWorkspace()
+
+        override suspend fun loadProfile(): Result<ProfileSnapshot> = Result.success(snapshot)
+
+        override suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot> {
+            lastUpdate = update
+            updateError?.let { return Result.failure(it) }
+            val updated = profile.copy(
+                phone = update.phone ?: profile.phone,
+                documentId = update.taxId ?: profile.documentId
+            )
+            snapshot = snapshot.copy(profile = updated, fromCache = false)
+            return Result.success(snapshot)
+        }
+
+        override suspend fun fetchRemoteBootstrap() =
+            Result.failure<BackendBootstrapData>(IllegalStateException("sin red"))
+    }
+
+    @Test
+    fun login_loadsPermissionsIntoState() = runTest {
+        val repo = FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(
+                profile = sampleProfile,
+                permissions = PermissionSet(setOf("sales.quote.read")),
+                updatedAtEpochMillis = 1L,
+                fromCache = false
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        assertTrue(viewModel.uiState.value.permissions.allows("sales.quote.read"))
+        assertFalse(viewModel.uiState.value.permissions.allows("sales.quote.create"))
+        assertEquals("0414-0000000", viewModel.uiState.value.customer?.phone)
+    }
+
+    @Test
+    fun saveProfile_sendsOnlyChangedFields() = runTest {
+        val repo = FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false)
+        )
+        val viewModel = createViewModel(repository = repo)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.startProfileEdit()
+        viewModel.updateProfileForm { it.copy(phone = "0414-1111111") }
+        viewModel.saveProfile()
+
+        assertEquals(MyPartnerUpdate(phone = "0414-1111111"), repo.lastUpdate)
+        assertNull(viewModel.uiState.value.profileForm)
+        assertEquals("0414-1111111", viewModel.uiState.value.customer?.phone)
+    }
+
+    @Test
+    fun updateProfile_conflict_marksTaxIdField() = runTest {
+        val repo = FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false)
+        ).apply {
+            updateError = KarsysGraphQlException(
+                message = "Ese RIF ya está registrado.",
+                code = "CONFLICT",
+                field = "taxId"
+            )
+        }
+        val viewModel = createViewModel(repository = repo)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.startProfileEdit()
+        viewModel.updateProfileForm { it.copy(taxId = "V99999999") }
+        viewModel.saveProfile()
+
+        assertEquals("Ese RIF ya está registrado.", viewModel.uiState.value.profileForm?.fieldErrors?.get("taxId"))
+        assertEquals("V12345678", viewModel.uiState.value.customer?.documentId)
+    }
+
+    @Test
+    fun cachedProfile_showsUpdatedLabel() = runTest {
+        val zone = TimeZone.getTimeZone("America/Caracas")
+        val calendar = Calendar.getInstance(zone).apply {
+            set(2026, Calendar.DECEMBER, 23, 9, 5, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val repo = FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(
+                profile = sampleProfile,
+                permissions = PermissionSet.NONE,
+                updatedAtEpochMillis = calendar.timeInMillis,
+                fromCache = true
+            )
+        )
+        val viewModel = KarsysClientViewModel(
+            repository = repo,
+            assistantAnalyzeDelayMillis = 0L,
+            searchDebounceMillis = 0L,
+            timeZone = zone
+        )
+
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        assertEquals("23/12/2026 09:05", viewModel.uiState.value.profileUpdatedAtLabel)
     }
 }
