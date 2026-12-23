@@ -941,6 +941,57 @@ class KarsysClientViewModelTest {
     }
 
     @Test
+    fun convertExpired_fromDetail_showsRequoteOffer() = runTest {
+        val repo = FakeQuotesRepository().apply {
+            quotes = listOf(sampleQuote("q-old", QuoteStatus.ACTIVE))
+            convertError = KarsysGraphQlException(
+                message = "La cotización venció.",
+                code = "CONFLICT",
+                requote = true
+            )
+        }
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        viewModel.openQuoteDetail("q-old")
+
+        viewModel.convertQuote("q-old")
+
+        assertEquals("q-old", viewModel.uiState.value.quotesState.requoteOfferFor)
+        assertEquals(KarsysActiveModal.Quotes, viewModel.uiState.value.activeModal)
+    }
+
+    @Test
+    fun signOut_clearsQuotesAndPendingQuote() = runTest {
+        val repo = FakeQuotesRepository().apply {
+            quotes = listOf(sampleQuote("q-old", QuoteStatus.ACTIVE))
+            failNextRequestWithNetwork = true
+        }
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        viewModel.openQuotes()
+        viewModel.requestQuoteForPart("p-aveo-1")
+
+        viewModel.signOut()
+
+        assertTrue(viewModel.uiState.value.quotesState.quotes.isEmpty())
+        assertNull(viewModel.uiState.value.pendingQuotePublicId)
+        assertNull(viewModel.uiState.value.pendingQuotePartId)
+    }
+
+    @Test
+    fun requestQuote_afterNetworkError_newPartGetsNewPublicId() = runTest {
+        val repo = FakeQuotesRepository().apply { failNextRequestWithNetwork = true }
+        val viewModel = createViewModel(repository = repo, quotesEnabled = true)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.requestQuoteForPart("p-aveo-1")
+        viewModel.requestQuoteForPart("p-elantra-2")
+
+        assertEquals(2, repo.requestedPublicIds.size)
+        assertTrue(repo.requestedPublicIds[0] != repo.requestedPublicIds[1])
+    }
+
+    @Test
     fun quotesDisabled_showsComingSoon() = runTest {
         val repo = FakeQuotesRepository()
         val viewModel = createViewModel(repository = repo, quotesEnabled = false)

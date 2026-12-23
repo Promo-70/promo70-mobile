@@ -2732,6 +2732,34 @@ fun PartDetailModalSheet(
             }
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Cantidad",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KarsysBlack
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { onQuantityChange(-1) }) {
+                    Text("−", color = KarsysBlack, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "${partPrice?.quantity ?: 1}",
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = KarsysBlack
+                )
+                OutlinedButton(onClick = { onQuantityChange(1) }) {
+                    Text("+", color = KarsysBlack, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         QuoteRequestButton(
             quotesEnabled = quotesEnabled,
             isOffline = isOffline,

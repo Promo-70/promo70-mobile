@@ -909,7 +909,7 @@ class KarsysClientViewModel(
             return
         }
         if (_uiState.value.isGuest) {
-            val publicId = _uiState.value.pendingQuotePublicId ?: UuidV7Generator.generate()
+            val publicId = pendingQuoteIdFor(partId)
             _uiState.update {
                 it.copy(
                     pendingQuotePublicId = publicId,
@@ -957,6 +957,7 @@ class KarsysClientViewModel(
             if (error is KarsysGraphQlException && error.requote) {
                 _uiState.update {
                     it.copy(
+                        activeModal = KarsysActiveModal.Quotes,
                         quotesState = it.quotesState.copy(
                             busyQuoteId = null,
                             requoteOfferFor = publicId
@@ -1030,7 +1031,7 @@ class KarsysClientViewModel(
 
     private fun submitQuoteRequest(part: PartItem, partId: String) {
         val quantity = _uiState.value.partPrice?.takeIf { it.partId == partId }?.quantity ?: 1
-        val publicId = _uiState.value.pendingQuotePublicId ?: UuidV7Generator.generate()
+        val publicId = pendingQuoteIdFor(partId)
         _uiState.update { it.copy(pendingQuotePublicId = publicId, pendingQuotePartId = partId) }
         viewModelScope.launch {
             val productId = part.publicId.ifBlank { part.id }
@@ -1084,6 +1085,12 @@ class KarsysClientViewModel(
                 }
             }
         )
+    }
+
+    private fun pendingQuoteIdFor(partId: String): String {
+        val state = _uiState.value
+        val kept = state.pendingQuotePublicId
+        return if (kept != null && state.pendingQuotePartId == partId) kept else UuidV7Generator.generate()
     }
 
     private fun upsertQuote(quotes: List<Quote>, quote: Quote): List<Quote> {
@@ -1740,7 +1747,10 @@ class KarsysClientViewModel(
                 toastMessage = toast,
                 permissions = PermissionSet.NONE,
                 profileUpdatedAtLabel = null,
-                profileForm = null
+                profileForm = null,
+                quotesState = QuotesState(),
+                pendingQuotePublicId = null,
+                pendingQuotePartId = null
             )
         }
     }
