@@ -42,6 +42,7 @@ import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.remote.catalog.KarsysCatalogApi
 import com.example.promo70.data.remote.catalog.PublicCatalogSource
 import com.example.promo70.data.remote.profile.KarsysProfileApi
+import com.example.promo70.data.remote.quotes.KarsysQuotesApi
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
@@ -91,6 +92,8 @@ import kotlinx.coroutines.delay
  * Pantalla raíz Stateful de la aplicación móvil de clientes de Karsys Motriz.
  * Conecta el [KarsysClientViewModel] con los almacenes locales de Jetpack DataStore
  * (`authSessionDataStore` cifrado con Android Keystore y `userPreferencesDataStore`).
+ * [presentationMode] queda en falso en el arranque: muestra cuenta, vehículos, pedidos,
+ * repetición, asistente y el simulador de conexión. Solo la vista previa del catálogo lo activa.
  */
 @Composable
 fun KarsysClientScreen(
@@ -108,7 +111,8 @@ fun KarsysClientScreen(
             authApi = KarsysAuthApi(graphQlClient),
             profileApi = KarsysProfileApi(graphQlClient),
             catalogApi = KarsysCatalogApi(graphQlClient),
-            publicCatalogSource = PublicCatalogSource(graphQlClient)
+            publicCatalogSource = PublicCatalogSource(graphQlClient),
+            quotesApi = KarsysQuotesApi(graphQlClient)
         )
         val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
         KarsysClientViewModel(
@@ -709,7 +713,8 @@ fun KarsysClientCatalogPreview() {
             onOpenAssistant = {},
             onFinishAssistantCapture = {},
             onAddAssistantCandidate = {},
-            onCloseModal = {}
+            onCloseModal = {},
+            presentationMode = true
         )
     }
 }

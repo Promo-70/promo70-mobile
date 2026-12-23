@@ -39,3 +39,11 @@ data class Quote(
     val totalVes: String,
     val lines: List<QuoteLine>
 )
+
+/** Copia local de las cotizaciones, con la fecha de la última carga remota. */
+@Serializable
+data class QuotesSnapshot(
+    val quotes: List<Quote>,
+    val updatedAtEpochMillis: Long,
+    val fromCache: Boolean
+)

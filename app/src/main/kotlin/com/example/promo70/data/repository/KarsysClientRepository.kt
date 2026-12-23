@@ -24,8 +24,12 @@ import com.example.promo70.data.remote.auth.MeDto
 import com.example.promo70.data.remote.profile.KarsysProfileApi
 import com.example.promo70.data.remote.profile.MyPartnerDto
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
+import com.example.promo70.data.remote.quotes.KarsysQuotesApi
+import com.example.promo70.data.remote.quotes.QuoteLineRequest
 import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
+import com.example.promo70.model.Quote
+import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
@@ -139,6 +143,19 @@ interface KarsysClientRepository {
 
     /** Actualiza la ficha de partner y vuelve a cargar el perfil. */
     suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot>
+
+    /** Pide una cotización. El [publicId] lo genera quien llama y se reutiliza en cada reintento. */
+    suspend fun requestQuote(publicId: String, lines: List<QuoteLineRequest>): Result<Quote>
+
+    /** Lista las cotizaciones del cliente. Sin red devuelve la caché con [QuotesSnapshot.fromCache]. */
+    suspend fun loadMyQuotes(): Result<QuotesSnapshot>
+
+    suspend fun loadQuote(publicId: String): Result<Quote>
+
+    suspend fun convertQuote(publicId: String): Result<Quote>
+
+    /** Recotiza a precios de hoy. Genera un `newPublicId` UUIDv7 nuevo. */
+    suspend fun requote(publicId: String): Result<Quote>
 }
 
 /**
@@ -194,6 +211,7 @@ class DefaultKarsysClientRepository(
     private val profileApi: KarsysProfileApi? = null,
     private val catalogApi: KarsysCatalogApi? = null,
     private val publicCatalogSource: PublicCatalogSource? = null,
+    private val quotesApi: KarsysQuotesApi? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
@@ -208,6 +226,7 @@ class DefaultKarsysClientRepository(
     private val inMemoryWorkspaces = mutableMapOf<String, PersistedCustomerWorkspace>()
     private val inMemoryPendingPartners = mutableMapOf<String, PendingPartnerDetails>()
     private val inMemoryProfiles = mutableMapOf<String, CachedProfile>()
+    private val inMemoryQuotes = mutableMapOf<String, QuotesSnapshot>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
     private var cachedRateSnapshot: RateSnapshot? = null
 
@@ -619,6 +638,112 @@ class DefaultKarsysClientRepository(
         }
     }
 
+    override suspend fun requestQuote(publicId: String, lines: List<QuoteLineRequest>): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.requestQuote(getServerBaseUrl(), token, publicId, lines)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun loadMyQuotes(): Result<QuotesSnapshot> {
+        val api = quotesApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val quotes = withSession { token ->
+                api.myQuotes(getServerBaseUrl(), token ?: error("Sin sesión remota."))
+            }
+            val snapshot = QuotesSnapshot(quotes, nowMillis(), fromCache = false)
+            writeCachedQuotes(userId, snapshot)
+            Result.success(snapshot)
+        } catch (error: KarsysNetworkException) {
+            val cached = readCachedQuotes(userId)
+            if (cached != null) Result.success(cached.copy(fromCache = true))
+            else Result.failure(error)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadQuote(publicId: String): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.quote(getServerBaseUrl(), token, publicId)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun convertQuote(publicId: String): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.convert(getServerBaseUrl(), token, publicId)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun requote(publicId: String): Result<Quote> {
+        val newPublicId = UuidV7Generator.generate()
+        return runQuoteCall { api, token ->
+            api.requote(getServerBaseUrl(), token, publicId, newPublicId)
+        }.onSuccess { upsertCachedQuote(it, prepend = true) }
+    }
+
+    private suspend fun runQuoteCall(
+        block: suspend (KarsysQuotesApi, String) -> Quote
+    ): Result<Quote> {
+        val api = quotesApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        if (currentUserId() == null) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val quote = withSession { token ->
+                block(api, token ?: error("Sin sesión remota."))
+            }
+            Result.success(quote)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun currentUserId(): String? {
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        return if (session.hasRemoteTokens && !userId.isNullOrBlank()) userId else null
+    }
+
+    private suspend fun upsertCachedQuote(quote: Quote, prepend: Boolean = false) {
+        val userId = currentUserId() ?: return
+        val current = readCachedQuotes(userId)
+        val existing = current?.quotes.orEmpty().filterNot { it.publicId == quote.publicId }
+        val quotes = if (prepend || current?.quotes?.none { it.publicId == quote.publicId } == true) {
+            listOf(quote) + existing
+        } else {
+            current?.quotes.orEmpty().map { if (it.publicId == quote.publicId) quote else it }
+        }
+        writeCachedQuotes(
+            userId,
+            QuotesSnapshot(
+                quotes = quotes,
+                updatedAtEpochMillis = current?.updatedAtEpochMillis ?: nowMillis(),
+                fromCache = false
+            )
+        )
+    }
+
+    private suspend fun readCachedQuotes(userId: String): QuotesSnapshot? {
+        inMemoryQuotes[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[quotesCacheKey(userId)] ?: return null
+        return runCatching { json.decodeFromString(QuotesSnapshot.serializer(), raw) }.getOrNull()?.also {
+            inMemoryQuotes[userId] = it
+        }
+    }
+
+    private suspend fun writeCachedQuotes(userId: String, snapshot: QuotesSnapshot) {
+        inMemoryQuotes[userId] = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[quotesCacheKey(userId)] = json.encodeToString(QuotesSnapshot.serializer(), snapshot)
+        }
+    }
+
     /** Perfil del backend, o null si la carga falló y no hay caché. */
     private suspend fun profileFromBackend(): CustomerProfile? =
         if (profileApi == null) null else loadProfile().getOrNull()?.profile
@@ -863,6 +988,9 @@ class DefaultKarsysClientRepository(
 
         internal fun profileCacheKey(userId: String) =
             stringPreferencesKey("karsys_profile_$userId")
+
+        internal fun quotesCacheKey(userId: String) =
+            stringPreferencesKey("karsys_quotes_$userId")
 
         private val RATE_CACHE_KEY = stringPreferencesKey("karsys_current_rate")
 
