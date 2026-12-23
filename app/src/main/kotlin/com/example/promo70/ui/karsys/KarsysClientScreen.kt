@@ -40,6 +40,7 @@ import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.remote.catalog.KarsysCatalogApi
+import com.example.promo70.data.remote.catalog.PublicCatalogSource
 import com.example.promo70.data.remote.profile.KarsysProfileApi
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
@@ -106,7 +107,8 @@ fun KarsysClientScreen(
             remoteDataSource = KarsysRemoteDataSource(graphQlClient),
             authApi = KarsysAuthApi(graphQlClient),
             profileApi = KarsysProfileApi(graphQlClient),
-            catalogApi = KarsysCatalogApi(graphQlClient)
+            catalogApi = KarsysCatalogApi(graphQlClient),
+            publicCatalogSource = PublicCatalogSource(graphQlClient)
         )
         val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
         KarsysClientViewModel(

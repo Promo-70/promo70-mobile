@@ -9,9 +9,10 @@ import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.KarsysRemoteDataSource
-import com.example.promo70.data.remote.ProductCategoryDto
 import com.example.promo70.data.remote.catalog.CurrentRateDto
 import com.example.promo70.data.remote.catalog.KarsysCatalogApi
+import com.example.promo70.data.remote.catalog.PublicCatalogSource
+import com.example.promo70.data.remote.catalog.PublicCategoryDto
 import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
 import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
@@ -68,7 +69,7 @@ internal data class CachedProfile(
 data class BackendBootstrapData(
     val parts: List<PartItem>,
     val vehicleSpecs: List<VehicleModelSpec>,
-    val categories: List<ProductCategoryDto>,
+    val categories: List<PublicCategoryDto>,
     val bcvRate: CurrentRateDto?
 )
 
@@ -199,6 +200,7 @@ class DefaultKarsysClientRepository(
     tokenProvider: SessionTokenProvider? = null,
     private val profileApi: KarsysProfileApi? = null,
     private val catalogApi: KarsysCatalogApi? = null,
+    private val publicCatalogSource: PublicCatalogSource? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
@@ -271,8 +273,17 @@ class DefaultKarsysClientRepository(
             if (rateContext != null) {
                 cachedBcvRate = rateContext
             }
-            val categories = runCatching { remote.fetchProductCategories(baseUrl, token) }.getOrDefault(emptyList())
-            val parts = remote.fetchCatalogProducts(baseUrl, take = 150, accessToken = token)
+            val catalogSource = publicCatalogSource
+            val categories = if (catalogSource != null) {
+                runCatching { catalogSource.categories(baseUrl) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val parts = if (catalogSource != null) {
+                runCatching { catalogSource.products(baseUrl, take = 150).map { it.toPartItem() } }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
             BackendBootstrapData(
                 parts = parts,
                 vehicleSpecs = emptyList(),
@@ -292,11 +303,11 @@ class DefaultKarsysClientRepository(
     }
 
     override suspend fun searchRemoteCatalog(query: String): Result<List<PartItem>> {
-        val remote = remoteDataSource
+        val catalogSource = publicCatalogSource
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         val baseUrl = getServerBaseUrl()
         return runCatching {
-            remote.fetchCatalogProducts(baseUrl, search = query, take = 100, accessToken = optionalAccessToken())
+            catalogSource.products(baseUrl, search = query, take = 100).map { it.toPartItem() }
         }
     }
 

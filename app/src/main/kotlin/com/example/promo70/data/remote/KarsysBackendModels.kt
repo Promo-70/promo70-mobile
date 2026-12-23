@@ -8,7 +8,6 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
@@ -91,86 +90,8 @@ data class CreateClientCarData(val createClientCar: ClientCarDto)
 @Serializable
 data class UpdateClientCarData(val updateClientCar: ClientCarDto)
 
-// =========================================================================
-// Catalog & Public Stock Search (SE-01)
-// =========================================================================
-
-@Serializable
-data class ProductCategoryDto(
-    val id: ScalarString,
-    val name: String,
-    val slug: String,
-    val sortOrder: Int = 0,
-    val parentId: ScalarString? = null,
-    val determinantVariableName: String? = null
-)
-
-@Serializable
-data class ProductCategoriesQueryData(
-    val productCategories: List<ProductCategoryDto> = emptyList()
-)
-
 @Serializable
 data class TechnicalSourceRefDto(
     val title: String,
     val version: String
 )
-
-@Serializable
-data class ProductAlternateCodeDto(
-    val alternateCode: String,
-    val brandReference: String? = null,
-    val technicalSource: TechnicalSourceRefDto? = null
-)
-
-@Serializable
-data class ProductManufacturerDto(
-    val id: ScalarString? = null,
-    val name: String = ""
-)
-
-@Serializable
-data class EquivalentProductRefDto(
-    val id: ScalarString? = null,
-    val oemCode: String,
-    val manufacturer: ProductManufacturerDto? = null,
-    val name: String
-)
-
-@Serializable
-data class ProductEquivalenceDto(
-    val equivalentProduct: EquivalentProductRefDto,
-    val technicalSource: TechnicalSourceRefDto? = null
-)
-
-@Serializable
-data class ProductCompatibilityDto(
-    val determinantVariableValue: String? = null,
-    val car: CarDto? = null,
-    val engine: EngineDto? = null,
-    val technicalSource: TechnicalSourceRefDto? = null
-)
-
-@Serializable
-data class ProductDto(
-    val id: ScalarString,
-    val publicId: String,
-    val oemCode: String,
-    val internalSku: String,
-    val name: String,
-    val manufacturer: ProductManufacturerDto? = null,
-    val description: String? = null,
-    val fitmentType: String,
-    val priceUsd: ScalarString,
-    val qtyAvailable: ScalarString = "0",
-    val qtyReserved: ScalarString = "0",
-    val technicalSpecs: JsonElement? = null,
-    val imageUrl: String? = null,
-    val category: ProductCategoryDto,
-    val productAlternateCodes: List<ProductAlternateCodeDto> = emptyList(),
-    val productEquivalencesAsProduct: List<ProductEquivalenceDto> = emptyList(),
-    val productCompatibilities: List<ProductCompatibilityDto> = emptyList()
-)
-
-@Serializable
-data class ProductsQueryData(val products: List<ProductDto> = emptyList())

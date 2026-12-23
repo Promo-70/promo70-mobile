@@ -48,10 +48,17 @@ data class VehicleModelsData(val vehicleModels: List<VehicleOptionDto> = emptyLi
 @Serializable
 data class VehicleYearsData(val vehicleYears: List<Int> = emptyList())
 
+/**
+ * Categoría pública. En `PublicProduct.category` el esquema solo trae `name` y `slug`;
+ * la query de listado pedida al backend agrega `id`, `parentId` y `determinantVariableName`.
+ */
 @Serializable
 data class PublicCategoryDto(
+    val id: ScalarString = "",
     val name: String,
-    val slug: String
+    val slug: String,
+    val parentId: ScalarString? = null,
+    val determinantVariableName: String? = null
 )
 
 /** Precio anidado en `PublicProduct`; mismos campos que [ProductPriceDto]. */
