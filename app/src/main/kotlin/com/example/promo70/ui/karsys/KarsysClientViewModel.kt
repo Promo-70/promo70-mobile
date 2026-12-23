@@ -1371,6 +1371,8 @@ class KarsysClientViewModel(
     }
 
     private fun applyProfileSnapshot(snapshot: ProfileSnapshot) {
+        val active = _uiState.value.customer ?: return
+        if (active.publicId != snapshot.profile.publicId) return
         val label = if (snapshot.fromCache) formatProfileUpdatedAt(snapshot.updatedAtEpochMillis) else null
         _uiState.update {
             it.copy(

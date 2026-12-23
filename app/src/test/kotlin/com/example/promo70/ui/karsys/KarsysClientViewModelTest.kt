@@ -667,4 +667,33 @@ class KarsysClientViewModelTest {
 
         assertEquals("23/12/2026 09:05", viewModel.uiState.value.profileUpdatedAtLabel)
     }
+
+    @Test
+    fun signOut_duringProfileRefresh_doesNotRestoreCustomer() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val repo = object : KarsysClientRepository by FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false)
+        ) {
+            override suspend fun loadProfile(): Result<ProfileSnapshot> {
+                gate.await()
+                return Result.success(ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false))
+            }
+
+            override suspend fun signOut() {
+                // La sesión local ya se cerró; el perfil en vuelo no debe reponer al cliente.
+            }
+        }
+        val viewModel = createViewModel(repository = repo)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+        assertEquals("Ana Pérez", viewModel.uiState.value.customer?.name)
+
+        viewModel.signOut()
+        assertTrue(viewModel.uiState.value.isGuest)
+
+        gate.complete(Unit)
+
+        assertTrue(viewModel.uiState.value.isGuest)
+        assertNull(viewModel.uiState.value.customer)
+    }
 }

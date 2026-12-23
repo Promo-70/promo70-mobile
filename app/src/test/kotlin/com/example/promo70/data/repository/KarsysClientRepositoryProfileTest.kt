@@ -246,4 +246,90 @@ class KarsysClientRepositoryProfileTest {
             assertFalse(body.contains("updateUser"))
         }
     }
+
+    @Test
+    fun loadProfile_doesNotRewriteSessionTokens() = runTest {
+        val inner = InMemorySessionRepository(
+            remoteSession().copy(refreshToken = "r-live", documentId = "")
+        )
+        val sessionRepository = RecordingSessionRepository(inner)
+        val repo = repository(sessionRepository, InMemoryPreferencesDataStore())
+        server.enqueue(meResponse())
+        server.enqueue(partnerResponse())
+        server.enqueue(permissionsResponse())
+
+        repo.loadProfile().getOrThrow()
+
+        assertEquals(0, sessionRepository.saveSessionCalls)
+        assertEquals("r-live", inner.sessionFlow.first().refreshToken)
+        assertTrue(inner.sessionFlow.first().isAuthenticated)
+    }
+
+    @Test
+    fun updateProfile_reloadOffline_keepsUpdatedFields() = runTest {
+        val sessionRepository = InMemorySessionRepository(remoteSession())
+        val repo = repository(sessionRepository, InMemoryPreferencesDataStore())
+        server.enqueue(meResponse())
+        server.enqueue(partnerResponse(phone = "0414-0000000"))
+        server.enqueue(permissionsResponse())
+        repo.loadProfile().getOrThrow()
+
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {"data":{"updateMyPartner":{"id":"42","publicId":"019b-partner","taxId":"V12345678","name":"Taller Ana",
+                      "email":"taller@example.test","phone":"0414-1111111","address":"Barquisimeto","partnerType":"CUSTOMER",
+                      "customerCategory":"WORKSHOP_MECHANIC","acceptsMarketingContact":false}}}
+                """.trimIndent()
+            )
+        )
+
+        val snapshot = repo.updateProfile(com.example.promo70.data.remote.profile.MyPartnerUpdate(phone = "0414-1111111")).getOrThrow()
+
+        assertEquals("0414-1111111", snapshot.profile.phone)
+        assertFalse(snapshot.fromCache)
+    }
+
+    @Test
+    fun pendingTaxId_conflict_stillLoadsProfile() = runTest {
+        val sessionRepository = InMemorySessionRepository(remoteSession())
+        val prefs = InMemoryPreferencesDataStore()
+        val repo = repository(sessionRepository, prefs)
+        prefs.updateData { current ->
+            current.toMutablePreferences().apply {
+                this[pendingPartnerKey("ana@example.test")] =
+                    json.encodeToString(PendingPartnerDetails.serializer(), PendingPartnerDetails("ana@example.test", "V12345678"))
+            }
+        }
+        server.enqueue(meResponse())
+        server.enqueue(partnerResponse(taxId = null, phone = "0414-0000000"))
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """{"errors":[{"message":"Ese RIF ya está registrado.","extensions":{"code":"CONFLICT","details":{"field":"taxId"}}}]}"""
+            )
+        )
+        server.enqueue(permissionsResponse("sales.quote.read"))
+
+        val snapshot = repo.loadProfile().getOrThrow()
+
+        assertEquals("0414-0000000", snapshot.profile.phone)
+        assertEquals("", snapshot.profile.documentId)
+        assertTrue(snapshot.permissions.allows("sales.quote.read"))
+        assertEquals("V12345678", repo.readPendingPartnerDetails("ana@example.test")?.taxId)
+    }
+}
+
+/** Cuenta las escrituras completas de sesión para detectar un `saveSession` que pise tokens. */
+private class RecordingSessionRepository(
+    private val inner: InMemorySessionRepository
+) : SessionRepository by inner {
+    var saveSessionCalls: Int = 0
+        private set
+
+    override suspend fun saveSession(session: AuthSession) {
+        saveSessionCalls += 1
+        inner.saveSession(session)
+    }
 }

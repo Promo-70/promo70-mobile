@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.promo70.BuildConfig
 import com.example.promo70.data.remote.BcvRateContext
 import com.example.promo70.data.remote.KarsysGraphQlClient
+import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.KarsysRemoteDataSource
 import com.example.promo70.data.remote.ProductCategoryDto
@@ -600,11 +601,22 @@ class DefaultKarsysClientRepository(
     override suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot> {
         val api = profileApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        if (!session.isAuthenticated || userId.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
         return try {
-            withSession { token ->
+            val updated = withSession { token ->
                 api.updateMyPartner(getServerBaseUrl(), token ?: error("Sin sesión remota."), update)
             }
-            loadProfile()
+            val reloaded = loadProfile()
+            val snapshot = reloaded.getOrNull()
+            if (snapshot != null && !snapshot.fromCache) {
+                reloaded
+            } else {
+                Result.success(snapshotAfterPartnerWrite(userId, updated, session.demoProfileKey, snapshot))
+            }
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -628,7 +640,44 @@ class DefaultKarsysClientRepository(
         val profile = mapPartnerProfile(me, partner, demoKey)
         val updatedAt = nowMillis()
         writeCachedProfile(userId, CachedProfile(profile, permissions, updatedAt))
-        rememberProfile(profile)
+        return ProfileSnapshot(profile, permissions, updatedAt, fromCache = false)
+    }
+
+    /**
+     * Tras un `updateMyPartner` correcto, si la recarga cae en caché se aplica la ficha
+     * que acaba de devolver el servidor para no mostrar los datos anteriores.
+     */
+    private suspend fun snapshotAfterPartnerWrite(
+        userId: String,
+        partner: MyPartnerDto,
+        demoKey: String?,
+        cached: ProfileSnapshot?
+    ): ProfileSnapshot {
+        val previous = cached?.profile ?: readCachedProfile(userId)?.profile
+        val accountType = when (partner.customerCategory) {
+            "WORKSHOP_MECHANIC", "FLEET" -> AccountType.WORKSHOP
+            else -> AccountType.PARTICULAR
+        }
+        val profile = (previous ?: CustomerProfile(
+            publicId = userId,
+            name = partner.name,
+            accountType = accountType,
+            documentId = partner.taxId.orEmpty(),
+            email = partner.email.orEmpty(),
+            demoKey = demoKey,
+            partnerId = partner.id
+        )).copy(
+            name = partner.name.ifBlank { previous?.name ?: partner.name },
+            accountType = accountType,
+            documentId = partner.taxId.orEmpty(),
+            partnerId = partner.id,
+            contactEmail = partner.email.orEmpty(),
+            phone = partner.phone.orEmpty(),
+            address = partner.address.orEmpty()
+        )
+        val permissions = cached?.permissions ?: readCachedProfile(userId)?.permissions ?: PermissionSet.NONE
+        val updatedAt = nowMillis()
+        writeCachedProfile(userId, CachedProfile(profile, permissions, updatedAt))
         return ProfileSnapshot(profile, permissions, updatedAt, fromCache = false)
     }
 
@@ -649,9 +698,13 @@ class DefaultKarsysClientRepository(
             clearPendingPartnerDetails(me.email)
             return partner
         }
-        val updated = api.updateMyPartner(baseUrl, accessToken, MyPartnerUpdate(taxId = pending.taxId))
-        clearPendingPartnerDetails(me.email)
-        return updated
+        return try {
+            val updated = api.updateMyPartner(baseUrl, accessToken, MyPartnerUpdate(taxId = pending.taxId))
+            clearPendingPartnerDetails(me.email)
+            updated
+        } catch (_: KarsysGraphQlException) {
+            partner
+        }
     }
 
     private fun mapPartnerProfile(
@@ -675,21 +728,6 @@ class DefaultKarsysClientRepository(
             contactEmail = partner?.email.orEmpty(),
             phone = partner?.phone.orEmpty(),
             address = partner?.address.orEmpty()
-        )
-    }
-
-    private suspend fun rememberProfile(profile: CustomerProfile) {
-        val current = sessionRepository.sessionFlow.first()
-        if (!current.isAuthenticated || current.userId != profile.publicId) return
-        sessionRepository.saveSession(
-            current.copy(
-                customerName = profile.name,
-                accountType = profile.accountType.name,
-                documentId = profile.documentId,
-                email = profile.email,
-                partnerId = profile.partnerId,
-                username = profile.username
-            )
         )
     }
 
