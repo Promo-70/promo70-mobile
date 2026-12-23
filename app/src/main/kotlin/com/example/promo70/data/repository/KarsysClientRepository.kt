@@ -129,12 +129,14 @@ class InMemorySessionRepository(
     override suspend fun updateTokens(
         accessToken: String,
         refreshToken: String?,
-        expiresAtEpochMillis: Long?
+        expiresAtEpochMillis: Long?,
+        refreshExpiresAtEpochMillis: Long?
     ) {
         state.value = state.value.copy(
             accessToken = accessToken,
             refreshToken = refreshToken ?: state.value.refreshToken,
-            expiresAtEpochMillis = expiresAtEpochMillis ?: state.value.expiresAtEpochMillis
+            expiresAtEpochMillis = expiresAtEpochMillis ?: state.value.expiresAtEpochMillis,
+            refreshExpiresAtEpochMillis = refreshExpiresAtEpochMillis ?: state.value.refreshExpiresAtEpochMillis
         )
     }
 

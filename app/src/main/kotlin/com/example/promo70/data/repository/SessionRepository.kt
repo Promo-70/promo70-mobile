@@ -20,7 +20,8 @@ interface SessionRepository {
     suspend fun updateTokens(
         accessToken: String,
         refreshToken: String? = null,
-        expiresAtEpochMillis: Long? = null
+        expiresAtEpochMillis: Long? = null,
+        refreshExpiresAtEpochMillis: Long? = null
     )
     suspend fun clearSession()
 }
@@ -56,13 +57,15 @@ class DataStoreSessionRepository(
     override suspend fun updateTokens(
         accessToken: String,
         refreshToken: String?,
-        expiresAtEpochMillis: Long?
+        expiresAtEpochMillis: Long?,
+        refreshExpiresAtEpochMillis: Long?
     ) {
         dataStore.updateData { current ->
             current.copy(
                 accessToken = accessToken,
                 refreshToken = refreshToken ?: current.refreshToken,
-                expiresAtEpochMillis = expiresAtEpochMillis ?: current.expiresAtEpochMillis
+                expiresAtEpochMillis = expiresAtEpochMillis ?: current.expiresAtEpochMillis,
+                refreshExpiresAtEpochMillis = refreshExpiresAtEpochMillis ?: current.refreshExpiresAtEpochMillis
             )
         }
     }
