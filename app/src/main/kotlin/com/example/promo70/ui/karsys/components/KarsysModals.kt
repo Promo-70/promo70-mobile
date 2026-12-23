@@ -66,12 +66,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.promo70.BuildConfig
+import com.example.promo70.R
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.AccountType
@@ -930,12 +933,14 @@ fun AuthModalSheet(
     var activeTab by remember(modalState) { mutableStateOf(modalState.initialTab) }
     var loginEmail by remember { mutableStateOf("") }
     var loginPass by remember { mutableStateOf("") }
+    var loginPassVisible by remember { mutableStateOf(false) }
     var resetEmail by remember { mutableStateOf("") }
 
     var regName by remember { mutableStateOf("") }
     var regDoc by remember { mutableStateOf("") }
     var regEmail by remember { mutableStateOf("") }
     var regPass by remember { mutableStateOf("") }
+    var regPassVisible by remember { mutableStateOf(false) }
 
     val isCheckout = modalState.pendingAction == PendingAuthAction.CHECKOUT
 
@@ -1074,18 +1079,15 @@ fun AuthModalSheet(
                 }
                 Column {
                     FieldLabel("Contraseña *")
-                    OutlinedTextField(
+                    PasswordOutlinedTextField(
                         value = loginPass,
                         onValueChange = {
                             loginPass = it
                             onClearError()
                         },
-                        placeholder = { Text("••••••••", fontSize = 12.5.sp) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = karsysTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "••••••••",
+                        visible = loginPassVisible,
+                        onToggleVisibility = { loginPassVisible = !loginPassVisible }
                     )
                     if (errorMessage != null) {
                         Text(
@@ -1254,18 +1256,15 @@ fun AuthModalSheet(
 
                 Column {
                     FieldLabel("Crear contraseña *")
-                    OutlinedTextField(
+                    PasswordOutlinedTextField(
                         value = regPass,
                         onValueChange = {
                             regPass = it
                             onClearError()
                         },
-                        placeholder = { Text("Mínimo 8 caracteres", fontSize = 12.5.sp) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = karsysTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Mínimo 8 caracteres",
+                        visible = regPassVisible,
+                        onToggleVisibility = { regPassVisible = !regPassVisible }
                     )
                     if (errorMessage != null) {
                         Text(
@@ -2515,6 +2514,40 @@ private fun DropdownSelectorField(
             }
         }
     }
+}
+
+/**
+ * Campo de contraseña con ojo para mostrarla u ocultarla.
+ */
+@Composable
+private fun PasswordOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    visible: Boolean,
+    onToggleVisibility: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, fontSize = 12.5.sp) },
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        trailingIcon = {
+            IconButton(onClick = onToggleVisibility) {
+                Icon(
+                    painter = painterResource(
+                        if (visible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                    ),
+                    contentDescription = if (visible) "Ocultar contraseña" else "Mostrar contraseña",
+                    tint = KarsysTextSecondary
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 @Composable
