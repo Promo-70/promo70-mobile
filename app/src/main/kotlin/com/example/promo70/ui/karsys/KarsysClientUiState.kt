@@ -160,7 +160,10 @@ sealed interface KarsysActiveModal {
     data class Assistant(
         val mode: AssistantInputMode,
         val stage: AssistantStage = AssistantStage.CAPTURING,
-        val response: AssistantQueryResponse? = null
+        val response: AssistantQueryResponse? = null,
+        val draftText: String = "",
+        val validationError: String? = null,
+        val confirmedProductId: String? = null
     ) : KarsysActiveModal
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
     data object ServerConfig : KarsysActiveModal
@@ -209,6 +212,7 @@ data class KarsysClientUiState(
     val backendCategories: List<BackendCategoryRef> = emptyList(),
     val vehicleSearchParts: List<PartItem>? = null,
     val remoteCodeSearchParts: List<PartItem>? = null,
+    val assistantParts: List<PartItem> = emptyList(),
     val pendingVariantPrompt: VariantPromptState? = null,
     val activeVehicleFilter: ActiveVehicleFilter? = null,
     val activeCategory: PartCategory = PartCategory.ALL,
@@ -362,6 +366,7 @@ data class KarsysClientUiState(
         return partsCatalog.firstOrNull { it.id == partId || it.publicId == partId }
             ?: vehicleSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
             ?: remoteCodeSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: assistantParts.firstOrNull { it.id == partId || it.publicId == partId }
     }
 
     val totalCartQuantity: Int

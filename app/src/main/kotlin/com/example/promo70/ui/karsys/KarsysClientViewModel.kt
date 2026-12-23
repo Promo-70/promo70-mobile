@@ -21,6 +21,7 @@ import com.example.promo70.model.AccountType
 import com.example.promo70.model.ActiveVehicleFilter
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.CartItem
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
@@ -82,6 +83,9 @@ class KarsysClientViewModel(
 
     private var remoteSearchJob: Job? = null
     private var vehicleSearchJob: Job? = null
+    private var lastAssistantQueryText: String = ""
+    private var lastAssistantResponse: AssistantQueryResponse? = null
+    private var confirmedAssistantProductId: String? = null
 
     init {
         observeDeviceConnectivity()
@@ -1776,8 +1780,113 @@ class KarsysClientViewModel(
         }
     }
 
+    /** Actualiza el borrador del asistente de texto y limpia el error de validación. */
+    fun updateAssistantText(text: String) {
+        val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
+        if (modal.mode != AssistantInputMode.TEXT) return
+        _uiState.update {
+            it.copy(activeModal = modal.copy(draftText = text, validationError = null))
+        }
+    }
+
+    /** Envía la consulta de texto al backend si el borrador es válido. */
+    fun submitAssistantText() {
+        val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
+        if (modal.mode != AssistantInputMode.TEXT) return
+        val trimmed = modal.draftText.trim()
+        val validationError = when {
+            trimmed.isEmpty() -> "Describe el repuesto que buscas."
+            modal.draftText.length > 1000 -> "Máximo 1000 caracteres."
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update {
+                it.copy(activeModal = modal.copy(validationError = validationError))
+            }
+            return
+        }
+        askAssistantWithText(trimmed)
+    }
+
+    /** Reenvía la consulta original junto con la respuesta a una aclaración. */
+    fun answerAssistantClarification(text: String) {
+        val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
+        if (modal.mode != AssistantInputMode.TEXT) return
+        val reply = text.trim()
+        if (reply.isEmpty()) {
+            _uiState.update {
+                it.copy(activeModal = modal.copy(validationError = "Describe el repuesto que buscas."))
+            }
+            return
+        }
+        val combined = listOf(lastAssistantQueryText, reply)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        askAssistantWithText(combined)
+    }
+
+    /**
+     * Confirma un candidato remoto y abre su detalle.
+     * Las respuestas sintéticas de voz y foto siguen usando [addAssistantCandidateToCart].
+     */
+    fun chooseAssistantCandidate(candidate: AssistantCandidate) {
+        val response = (_uiState.value.activeModal as? KarsysActiveModal.Assistant)?.response
+            ?: lastAssistantResponse
+            ?: return
+        val queryId = response.queryId ?: return
+        viewModelScope.launch {
+            val result = repository.confirmAssistantCandidate(queryId, candidate.partId)
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        toastMessage = result.exceptionOrNull()?.message
+                            ?: "No se pudo confirmar el candidato."
+                    )
+                }
+                return@launch
+            }
+            val part = response.candidateParts.firstOrNull {
+                it.id == candidate.partId || it.publicId == candidate.partId
+            }
+            confirmedAssistantProductId = candidate.partId
+            _uiState.update { state ->
+                val updatedParts = if (part == null) {
+                    state.assistantParts
+                } else {
+                    state.assistantParts.filterNot { it.id == part.id || it.publicId == part.publicId } + part
+                }
+                val modal = state.activeModal as? KarsysActiveModal.Assistant
+                state.copy(
+                    assistantParts = updatedParts,
+                    activeModal = modal?.copy(confirmedProductId = candidate.partId) ?: state.activeModal
+                )
+            }
+            openPartDetailModal(candidate.partId)
+        }
+    }
+
+    /** Cierra el asistente y lleva a la búsqueda por código o por vehículo. */
+    fun goToSearchFromAssistant(operation: String) {
+        when (operation) {
+            "searchByCode" -> {
+                _uiState.update {
+                    it.copy(
+                        activeModal = KarsysActiveModal.None,
+                        searchQuery = "",
+                        remoteCodeSearchParts = null,
+                        activeTab = KarsysBottomTab.CATALOG
+                    )
+                }
+            }
+            "searchByVehicle" -> {
+                _uiState.update { it.copy(activeModal = KarsysActiveModal.VehiclePicker) }
+            }
+        }
+    }
+
     fun finishAssistantCaptureAndAnalyze() {
         val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
+        if (modal.mode == AssistantInputMode.TEXT) return
         if (modal.stage != AssistantStage.CAPTURING) return
 
         viewModelScope.launch {
@@ -1816,6 +1925,54 @@ class KarsysClientViewModel(
         _uiState.update { it.copy(activeModal = KarsysActiveModal.None) }
     }
 
+    private fun askAssistantWithText(text: String) {
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(toastMessage = DomainErrorCode.ASSISTANT_OFFLINE_PAUSED.formatWithDetail())
+            }
+            return
+        }
+        val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
+        val filter = _uiState.value.activeVehicleFilter
+        val carId = filter?.carId?.takeIf { it.isNotBlank() }
+        val vehicleText = if (carId == null && filter != null) filter.fullReferenceLabel else null
+        lastAssistantQueryText = text
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    activeModal = modal.copy(
+                        stage = AssistantStage.ANALYZING,
+                        draftText = text,
+                        validationError = null
+                    )
+                )
+            }
+            val result = repository.askAssistant(text, carId, vehicleText)
+            val currentModal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return@launch
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        activeModal = currentModal.copy(stage = AssistantStage.CAPTURING),
+                        toastMessage = result.exceptionOrNull()?.message
+                            ?: "No se pudo consultar al asistente."
+                    )
+                }
+                return@launch
+            }
+            val response = result.getOrThrow()
+            lastAssistantResponse = response
+            _uiState.update {
+                it.copy(
+                    activeModal = currentModal.copy(
+                        stage = AssistantStage.RESULTS,
+                        response = response,
+                        confirmedProductId = confirmedAssistantProductId
+                    )
+                )
+            }
+        }
+    }
+
     private suspend fun persistCurrentCustomerWorkspace() {
         val state = _uiState.value
         val user = state.customer ?: return
@@ -1846,6 +2003,7 @@ class KarsysClientViewModel(
         return state.partsCatalog.firstOrNull { it.id == partId || it.publicId == partId }
             ?: state.vehicleSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
             ?: state.remoteCodeSearchParts?.firstOrNull { it.id == partId || it.publicId == partId }
+            ?: state.assistantParts.firstOrNull { it.id == partId || it.publicId == partId }
     }
 
     private fun enrichPartsWithBackendIds(

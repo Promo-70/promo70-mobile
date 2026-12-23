@@ -380,10 +380,9 @@ fun UnifiedSearchAndAssistantHub(
             }
 
             if (showAssistantControls) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -421,6 +420,19 @@ fun UnifiedSearchAndAssistantHub(
                             enabled = !isOffline,
                             onClick = { onOpenAssistant(AssistantInputMode.PHOTO) },
                             icon = { tint -> CameraVectorIcon(tint = tint, size = 13.dp) }
+                        )
+                        AssistantActionButton(
+                            label = "Describir",
+                            enabled = !isOffline,
+                            onClick = { onOpenAssistant(AssistantInputMode.TEXT) },
+                            icon = { tint ->
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         )
                     }
                 }

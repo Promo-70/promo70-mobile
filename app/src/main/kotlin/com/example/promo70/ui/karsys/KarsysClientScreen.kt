@@ -168,6 +168,11 @@ fun KarsysClientScreen(
         onOpenAssistant = viewModel::openAssistantModal,
         onFinishAssistantCapture = viewModel::finishAssistantCaptureAndAnalyze,
         onAddAssistantCandidate = viewModel::addAssistantCandidateToCart,
+        onAssistantTextChange = viewModel::updateAssistantText,
+        onSubmitAssistantText = viewModel::submitAssistantText,
+        onAnswerAssistantClarification = viewModel::answerAssistantClarification,
+        onChooseAssistantCandidate = viewModel::chooseAssistantCandidate,
+        onGoToSearchFromAssistant = viewModel::goToSearchFromAssistant,
         onCloseModal = viewModel::closeModal,
         onOpenServerConfig = viewModel::openServerConfigModal,
         onSaveServerConfig = viewModel::updateServerUrlAndTest,
@@ -248,6 +253,11 @@ fun KarsysClientScreenContent(
     onOpenAssistant: (AssistantInputMode) -> Unit,
     onFinishAssistantCapture: () -> Unit,
     onAddAssistantCandidate: (AssistantCandidate) -> Unit,
+    onAssistantTextChange: (String) -> Unit = {},
+    onSubmitAssistantText: () -> Unit = {},
+    onAnswerAssistantClarification: (String) -> Unit = {},
+    onChooseAssistantCandidate: (AssistantCandidate) -> Unit = {},
+    onGoToSearchFromAssistant: (String) -> Unit = {},
     onCloseModal: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenServerConfig: () -> Unit = {},
@@ -505,7 +515,12 @@ fun KarsysClientScreenContent(
                     bcvRate = uiState.currentBcvRate,
                     onDismiss = onCloseModal,
                     onFinishCapture = onFinishAssistantCapture,
-                    onAddCandidate = onAddAssistantCandidate
+                    onAddCandidate = onAddAssistantCandidate,
+                    onTextChange = onAssistantTextChange,
+                    onSubmitText = onSubmitAssistantText,
+                    onAnswerClarification = onAnswerAssistantClarification,
+                    onChooseCandidate = onChooseAssistantCandidate,
+                    onGoToSearch = onGoToSearchFromAssistant
                 )
             }
         }

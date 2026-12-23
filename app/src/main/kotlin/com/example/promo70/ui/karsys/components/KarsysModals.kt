@@ -77,6 +77,8 @@ import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.AssistantQueryResponse
+import com.example.promo70.model.AssistantResponseStatus
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
@@ -1599,7 +1601,7 @@ private fun ProfileFormField(
 }
 
 /**
- * Modal 6: Asistente IA Multimodal (Búsqueda por Voz e Identificación de pieza por Foto).
+ * Modal 6: Asistente IA (texto contra el backend; voz y foto sintéticas).
  */
 @Composable
 fun AssistantModalSheet(
@@ -1608,10 +1610,16 @@ fun AssistantModalSheet(
     bcvRate: String?,
     onDismiss: () -> Unit,
     onFinishCapture: () -> Unit,
-    onAddCandidate: (AssistantCandidate) -> Unit
+    onAddCandidate: (AssistantCandidate) -> Unit,
+    onTextChange: (String) -> Unit = {},
+    onSubmitText: () -> Unit = {},
+    onAnswerClarification: (String) -> Unit = {},
+    onChooseCandidate: (AssistantCandidate) -> Unit = {},
+    onGoToSearch: (String) -> Unit = {}
 ) {
     val sheetTitle = when {
         modalState.stage == AssistantStage.RESULTS -> "Sugerencias del asistente"
+        modalState.mode == AssistantInputMode.TEXT -> "Describir el repuesto"
         modalState.mode == AssistantInputMode.VOICE -> "Búsqueda por voz"
         else -> "Identificar pieza por foto"
     }
@@ -1622,10 +1630,15 @@ fun AssistantModalSheet(
     ) {
         when (modalState.stage) {
             AssistantStage.CAPTURING -> {
-                if (modalState.mode == AssistantInputMode.VOICE) {
-                    VoiceCaptureStage(onStopCapture = onFinishCapture)
-                } else {
-                    CameraCaptureStage(
+                when (modalState.mode) {
+                    AssistantInputMode.TEXT -> TextCaptureStage(
+                        draftText = modalState.draftText,
+                        validationError = modalState.validationError,
+                        onTextChange = onTextChange,
+                        onSubmit = onSubmitText
+                    )
+                    AssistantInputMode.VOICE -> VoiceCaptureStage(onStopCapture = onFinishCapture)
+                    AssistantInputMode.PHOTO -> CameraCaptureStage(
                         onClose = onDismiss,
                         onCapturePhoto = onFinishCapture
                     )
@@ -1648,10 +1661,10 @@ fun AssistantModalSheet(
                         modifier = Modifier.size(32.dp)
                     )
                     Text(
-                        text = if (modalState.mode == AssistantInputMode.VOICE) {
-                            "Consultando catálogo técnico..."
-                        } else {
-                            "Analizando geometría y referencia..."
+                        text = when (modalState.mode) {
+                            AssistantInputMode.TEXT -> "Consultando al asistente..."
+                            AssistantInputMode.VOICE -> "Consultando catálogo técnico..."
+                            AssistantInputMode.PHOTO -> "Analizando geometría y referencia..."
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -1661,7 +1674,15 @@ fun AssistantModalSheet(
             }
             AssistantStage.RESULTS -> {
                 val response = modalState.response
-                if (response != null) {
+                if (response != null && modalState.mode == AssistantInputMode.TEXT) {
+                    TextAssistantResults(
+                        response = response,
+                        validationError = modalState.validationError,
+                        onAnswerClarification = onAnswerClarification,
+                        onChooseCandidate = onChooseCandidate,
+                        onGoToSearch = onGoToSearch
+                    )
+                } else if (response != null) {
                     val headerPrefix = if (response.mode == AssistantInputMode.PHOTO) {
                         "Pieza detectada:"
                     } else {
@@ -1830,6 +1851,187 @@ fun AssistantModalSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextCaptureStage(
+    draftText: String,
+    validationError: String?,
+    onTextChange: (String) -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = draftText,
+            onValueChange = onTextChange,
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            label = { Text("Describe el repuesto") },
+            supportingText = {
+                Text("${draftText.length}/1000")
+            }
+        )
+        if (validationError != null) {
+            Text(
+                text = validationError,
+                color = KarsysBurgundy,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Button(
+            onClick = onSubmit,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KarsysTurquoise,
+                contentColor = KarsysWhite
+            )
+        ) {
+            Text("Consultar", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun TextAssistantResults(
+    response: AssistantQueryResponse,
+    validationError: String?,
+    onAnswerClarification: (String) -> Unit,
+    onChooseCandidate: (AssistantCandidate) -> Unit,
+    onGoToSearch: (String) -> Unit
+) {
+    var clarificationReply by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            response.fallback -> {
+                Text(
+                    text = response.message.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Button(
+                    onClick = { onGoToSearch("searchByCode") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text("Buscar por código", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { onGoToSearch("searchByVehicle") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Buscar por vehículo", fontWeight = FontWeight.Bold, color = KarsysTurquoise)
+                }
+            }
+            response.status == AssistantResponseStatus.CLARIFY -> {
+                Text(
+                    text = response.clarification.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = clarificationReply,
+                    onValueChange = { clarificationReply = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    label = { Text("Tu respuesta") }
+                )
+                if (validationError != null) {
+                    Text(
+                        text = validationError,
+                        color = KarsysBurgundy,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Button(
+                    onClick = { onAnswerClarification(clarificationReply) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text("Responder", fontWeight = FontWeight.Bold)
+                }
+            }
+            response.status == AssistantResponseStatus.ABSTAIN -> {
+                Text(
+                    text = response.message.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp
+                )
+            }
+            else -> {
+                if (response.lowConfidence) {
+                    Text(
+                        text = "Confianza baja: verifica la compatibilidad antes de comprar.",
+                        color = KarsysBurgundy,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                response.candidates.forEach { candidate ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = KarsysWhite,
+                        border = BorderStroke(1.dp, KarsysBorderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sugerencia",
+                                color = KarsysTurquoise,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = candidate.name,
+                                color = KarsysBlack,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${candidate.confidencePercent}% de confianza",
+                                color = KarsysTextSecondary,
+                                fontSize = 12.sp
+                            )
+                            candidate.sources.forEach { source ->
+                                Text(
+                                    text = source,
+                                    color = KarsysTextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Button(
+                                onClick = { onChooseCandidate(candidate) },
+                                enabled = candidate.isAvailable,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KarsysTurquoise,
+                                    contentColor = KarsysWhite
+                                )
+                            ) {
+                                Text("Elegir esta pieza", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }

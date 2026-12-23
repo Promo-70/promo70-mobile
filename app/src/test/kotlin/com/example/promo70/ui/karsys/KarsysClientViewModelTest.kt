@@ -17,7 +17,10 @@ import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
+import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.AssistantQueryResponse
+import com.example.promo70.model.AssistantResponseStatus
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.OrderSyncStatus
@@ -1061,6 +1064,249 @@ class KarsysClientViewModelTest {
             val created = requoted ?: sampleQuote("q-new", QuoteStatus.ACTIVE)
             quotes = listOf(created) + quotes.filterNot { it.publicId == publicId }
             return Result.success(created)
+        }
+    }
+
+    @Test
+    fun fallback_showsSearchShortcuts() = runTest {
+        val repo = FakeAssistantRepository(askResponse = fallbackAssistantResponse())
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno delanteras para Corolla 2008 1.8")
+        viewModel.submitAssistantText()
+
+        val modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals(true, modal.response?.fallback)
+        assertEquals(
+            "El asistente no está disponible ahora. Busca por código o por vehículo.",
+            modal.response?.message
+        )
+
+        viewModel.goToSearchFromAssistant("searchByVehicle")
+        assertEquals(KarsysActiveModal.VehiclePicker, viewModel.uiState.value.activeModal)
+    }
+
+    @Test
+    fun invalidText_blocksRequest() = runTest {
+        val repo = FakeAssistantRepository(askResponse = fallbackAssistantResponse())
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("   ")
+        viewModel.submitAssistantText()
+
+        var modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals("Describe el repuesto que buscas.", modal.validationError)
+
+        viewModel.updateAssistantText("a".repeat(1001))
+        viewModel.submitAssistantText()
+
+        modal = viewModel.uiState.value.activeModal as KarsysActiveModal.Assistant
+        assertEquals("Máximo 1000 caracteres.", modal.validationError)
+        assertEquals(0, repo.askCalls)
+    }
+
+    @Test
+    fun submit_sendsCarIdFromActiveFilter() = runTest {
+        val searches = mutableListOf<com.example.promo70.data.remote.catalog.VehicleSearchRequest>()
+        val outcomes = mutableListOf<com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome>(
+            com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome.VariantSelectionRequired(
+                kind = "VEHICLE",
+                field = "carId",
+                variable = "Motorización",
+                options = listOf(
+                    com.example.promo70.data.remote.catalog.VariantOptionDto("13", "1.8L 1ZZ-FE · Sincrónico")
+                )
+            ),
+            com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome.ProductsFound(0, emptyList(), null)
+        )
+        val assistant = FakeAssistantRepository(
+            askResponse = fallbackAssistantResponse(),
+            delegate = catalogRepo(searchOutcomes = outcomes, recordedSearches = searches)
+        )
+        val viewModel = createViewModel(repository = assistant)
+        val selector = viewModel.uiState.value.vehicleSelector
+        viewModel.selectVehicleBrand(selector.brands.first())
+        viewModel.selectVehicleModel(viewModel.uiState.value.vehicleSelector.models.first())
+        viewModel.selectVehicleYear(2011)
+        viewModel.applySelectedVehicle()
+        viewModel.resolveVehicleSearchVariantPrompt(
+            VariantPromptOption("13", "1.8L 1ZZ-FE · Sincrónico")
+        )
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+
+        assertEquals(1, assistant.askCalls)
+        assertEquals("13", assistant.lastCarId)
+        assertNull(assistant.lastVehicleText)
+    }
+
+    @Test
+    fun chooseCandidate_confirmsThenOpensDetail() = runTest {
+        val candidate = sampleAssistantCandidate("cand-1")
+        val part = sampleAssistantPart("cand-1")
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(listOf(candidate), listOf(part))
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(candidate)
+
+        assertEquals(1, repo.confirmCalls)
+        assertEquals("query-1", repo.lastQueryId)
+        assertEquals("cand-1", repo.lastProductPublicId)
+        assertEquals(KarsysActiveModal.PartDetail("cand-1"), viewModel.uiState.value.activeModal)
+        assertNotNull(viewModel.uiState.value.findPartById("cand-1"))
+    }
+
+    @Test
+    fun confirmDifferentCandidate_conflict_keepsPrevious() = runTest {
+        val first = sampleAssistantCandidate("cand-1")
+        val second = sampleAssistantCandidate("cand-2")
+        val repo = FakeAssistantRepository(
+            askResponse = answerAssistantResponse(
+                listOf(first, second),
+                listOf(sampleAssistantPart("cand-1"), sampleAssistantPart("cand-2"))
+            ),
+            confirmErrorOnSecond = KarsysGraphQlException(
+                message = "Ya confirmaste otro candidato.",
+                code = "CONFLICT"
+            )
+        )
+        val viewModel = createViewModel(repository = repo)
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+        viewModel.updateAssistantText("pastillas de freno")
+        viewModel.submitAssistantText()
+        viewModel.chooseAssistantCandidate(first)
+        viewModel.chooseAssistantCandidate(second)
+
+        assertEquals(2, repo.confirmCalls)
+        assertEquals("Ya confirmaste otro candidato.", viewModel.uiState.value.toastMessage)
+        assertEquals(KarsysActiveModal.PartDetail("cand-1"), viewModel.uiState.value.activeModal)
+        assertNotNull(viewModel.uiState.value.findPartById("cand-1"))
+        assertNull(viewModel.uiState.value.findPartById("cand-2"))
+    }
+
+    @Test
+    fun openAssistant_offline_showsPausedToast() = runTest {
+        val connectivity = MutableStateFlow(true)
+        val viewModel = createViewModel(connectivityFlow = connectivity)
+        connectivity.value = false
+
+        viewModel.openAssistantModal(AssistantInputMode.TEXT)
+
+        assertEquals(
+            "[IA-001] Sin conexión: el asistente IA se pausa, pero la búsqueda por vehículo y código sigue activa.",
+            viewModel.uiState.value.toastMessage
+        )
+        assertFalse(viewModel.uiState.value.activeModal is KarsysActiveModal.Assistant)
+    }
+
+    private fun fallbackAssistantResponse() = AssistantQueryResponse(
+        mode = AssistantInputMode.TEXT,
+        status = AssistantResponseStatus.ABSTAIN,
+        candidates = emptyList(),
+        interpretation = "El asistente no está disponible ahora. Busca por código o por vehículo.",
+        traceId = "query-1",
+        queryId = "query-1",
+        message = "El asistente no está disponible ahora. Busca por código o por vehículo.",
+        fallback = true,
+        fallbackOperations = listOf("searchByCode", "searchByVehicle")
+    )
+
+    private fun answerAssistantResponse(
+        candidates: List<AssistantCandidate>,
+        parts: List<PartItem>
+    ) = AssistantQueryResponse(
+        mode = AssistantInputMode.TEXT,
+        status = AssistantResponseStatus.ANSWER,
+        candidates = candidates,
+        interpretation = "Sugerencias",
+        traceId = "query-1",
+        queryId = "query-1",
+        message = "Sugerencias",
+        candidateParts = parts
+    )
+
+    private fun sampleAssistantCandidate(partId: String) = AssistantCandidate(
+        partId = partId,
+        name = "Pastillas de Freno Delanteras",
+        compatibilityLabel = "Toyota",
+        oemCode = "04465-02220",
+        technicalSource = "Manual Toyota v3 · p. 12",
+        priceUsd = "28.50",
+        isAvailable = true,
+        confidenceScore = 0.62,
+        sources = listOf("Manual Toyota v3 · p. 12")
+    )
+
+    private fun sampleAssistantPart(partId: String) = PartItem(
+        id = partId,
+        publicId = partId,
+        category = PartCategory.ALL,
+        brand = "Toyota",
+        model = "",
+        yearsLabel = "",
+        isUniversal = false,
+        name = "Pastillas de Freno Delanteras",
+        oemCode = "04465-02220",
+        alternateCode = "",
+        equivalence = "",
+        technicalSource = "Manual Toyota v3 · p. 12",
+        requiresVariant = false,
+        priceUsd = "28.50",
+        isAvailable = true
+    )
+
+    private class FakeAssistantRepository(
+        private val askResponse: AssistantQueryResponse,
+        private val confirmErrorOnSecond: Exception? = null,
+        delegate: KarsysClientRepository = DefaultKarsysClientRepository(
+            sessionRepository = InMemorySessionRepository()
+        )
+    ) : KarsysClientRepository by delegate {
+        var askCalls: Int = 0
+            private set
+        var confirmCalls: Int = 0
+            private set
+        var lastCarId: String? = null
+            private set
+        var lastVehicleText: String? = null
+            private set
+        var lastQueryId: String? = null
+            private set
+        var lastProductPublicId: String? = null
+            private set
+
+        override suspend fun askAssistant(
+            text: String,
+            carId: String?,
+            vehicleText: String?
+        ): Result<AssistantQueryResponse> {
+            askCalls += 1
+            lastCarId = carId
+            lastVehicleText = vehicleText
+            return Result.success(askResponse)
+        }
+
+        override suspend fun confirmAssistantCandidate(
+            queryId: String,
+            productPublicId: String
+        ): Result<Unit> {
+            confirmCalls += 1
+            lastQueryId = queryId
+            lastProductPublicId = productPublicId
+            if (confirmCalls > 1 && confirmErrorOnSecond != null) {
+                return Result.failure(confirmErrorOnSecond)
+            }
+            return Result.success(Unit)
         }
     }
 }
