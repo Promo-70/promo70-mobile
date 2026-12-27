@@ -77,6 +77,7 @@ import com.example.promo70.BuildConfig
 import com.example.promo70.R
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.domain.KarsysFormValidators
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
@@ -553,7 +554,9 @@ fun AddVehicleModalSheet(
         alias: String,
         plate: String
     ) -> Unit,
-    vehicleCatalog: List<VehicleModelSpec> = KarsysSyntheticCatalog.vehicleCatalog
+    vehicleCatalog: List<VehicleModelSpec> = KarsysSyntheticCatalog.vehicleCatalog,
+    fieldErrors: Map<String, String> = emptyMap(),
+    onClearFieldError: (String) -> Unit = {}
 ) {
     val catalog = remember(vehicleCatalog) {
         vehicleCatalog.ifEmpty { KarsysSyntheticCatalog.vehicleCatalog }
@@ -573,6 +576,8 @@ fun AddVehicleModalSheet(
     var selectedVariant by remember(spec) { mutableStateOf("") }
     var alias by remember { mutableStateOf("") }
     var plate by remember { mutableStateOf("") }
+    val resolvedVariantError = fieldErrors[KarsysFormValidators.FIELD_VARIANT] ?: variantError
+    val plateError = fieldErrors[KarsysFormValidators.FIELD_PLATE]
 
     KarsysSheetContainer(
         title = "Guardar en Mis Vehículos",
@@ -589,6 +594,7 @@ fun AddVehicleModalSheet(
                 onSelect = {
                     selectedBrand = it
                     onClearVariantError()
+                    onClearFieldError(KarsysFormValidators.FIELD_VARIANT)
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -599,6 +605,7 @@ fun AddVehicleModalSheet(
                 onSelect = {
                     selectedModel = it
                     onClearVariantError()
+                    onClearFieldError(KarsysFormValidators.FIELD_VARIANT)
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -622,18 +629,12 @@ fun AddVehicleModalSheet(
                     onSelect = {
                         selectedVariant = it
                         onClearVariantError()
+                        onClearFieldError(KarsysFormValidators.FIELD_VARIANT)
                     },
-                    isError = variantError != null,
+                    isError = resolvedVariantError != null,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (variantError != null) {
-                    Text(
-                        text = variantError,
-                        color = KarsysBurgundy,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                KarsysFieldErrorText(error = resolvedVariantError)
             }
         } else {
             OrderInfoNoteBox(
@@ -664,13 +665,18 @@ fun AddVehicleModalSheet(
                 FieldLabel("Placa (opcional)")
                 OutlinedTextField(
                     value = plate,
-                    onValueChange = { plate = it.uppercase() },
+                    onValueChange = {
+                        plate = it.uppercase()
+                        onClearFieldError(KarsysFormValidators.FIELD_PLATE)
+                    },
                     placeholder = { Text("AB123CD", fontSize = 12.sp) },
                     singleLine = true,
+                    isError = plateError != null,
                     shape = RoundedCornerShape(10.dp),
                     colors = karsysTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                KarsysFieldErrorText(error = plateError)
             }
         }
 
@@ -850,10 +856,12 @@ fun QuickOrderModalSheet(
                         )
                     },
                     singleLine = true,
+                    isError = uiState.deliveryAddressError != null,
                     shape = RoundedCornerShape(10.dp),
                     colors = karsysTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                KarsysFieldErrorText(error = uiState.deliveryAddressError)
             }
         }
 
@@ -928,7 +936,9 @@ fun AuthModalSheet(
     onDemoSignIn: (String) -> Unit,
     authNotice: AuthNotice? = null,
     onResendVerification: (email: String) -> Unit = {},
-    onRequestPasswordReset: (email: String) -> Unit = {}
+    onRequestPasswordReset: (email: String) -> Unit = {},
+    fieldErrors: Map<String, String> = emptyMap(),
+    onClearFieldError: (String) -> Unit = {}
 ) {
     var activeTab by remember(modalState) { mutableStateOf(modalState.initialTab) }
     var loginEmail by remember { mutableStateOf("") }
@@ -986,6 +996,7 @@ fun AuthModalSheet(
         when (authNotice) {
             is AuthNotice.VerificationPending -> {
                 var resendEmail by remember(authNotice) { mutableStateOf(authNotice.email) }
+                val resendEmailError = fieldErrors[KarsysFormValidators.FIELD_EMAIL]
                 OrderInfoNoteBox(
                     title = "Confirma tu correo:",
                     text = when {
@@ -1001,18 +1012,22 @@ fun AuthModalSheet(
                     titleColor = KarsysTurquoise
                 )
                 if (authNotice.email.isBlank()) {
-                    OutlinedTextField(
-                        value = resendEmail,
-                        onValueChange = {
-                            resendEmail = it
-                            onClearError()
-                        },
-                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = karsysTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column {
+                        OutlinedTextField(
+                            value = resendEmail,
+                            onValueChange = {
+                                resendEmail = it
+                                onClearFieldError(KarsysFormValidators.FIELD_EMAIL)
+                            },
+                            placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                            singleLine = true,
+                            isError = resendEmailError != null,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = karsysTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KarsysFieldErrorText(error = resendEmailError)
+                    }
                 }
                 OutlinedButton(
                     onClick = { onResendVerification(resendEmail) },
@@ -1060,7 +1075,13 @@ fun AuthModalSheet(
             )
         }
 
+        if (errorMessage != null) {
+            KarsysErrorBanner(message = errorMessage)
+        }
+
         if (activeTab == AuthSheetTab.LOGIN) {
+            val identifierError = fieldErrors[KarsysFormValidators.FIELD_IDENTIFIER]
+            val passwordError = fieldErrors[KarsysFormValidators.FIELD_PASSWORD]
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Column {
                     FieldLabel("Correo electrónico o usuario *")
@@ -1068,14 +1089,16 @@ fun AuthModalSheet(
                         value = loginEmail,
                         onValueChange = {
                             loginEmail = it
-                            onClearError()
+                            onClearFieldError(KarsysFormValidators.FIELD_IDENTIFIER)
                         },
                         placeholder = { Text("cliente@correo.com o usuario", fontSize = 12.5.sp) },
                         singleLine = true,
+                        isError = identifierError != null,
                         shape = RoundedCornerShape(10.dp),
                         colors = karsysTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    KarsysFieldErrorText(error = identifierError)
                 }
                 Column {
                     FieldLabel("Contraseña *")
@@ -1083,21 +1106,14 @@ fun AuthModalSheet(
                         value = loginPass,
                         onValueChange = {
                             loginPass = it
-                            onClearError()
+                            onClearFieldError(KarsysFormValidators.FIELD_PASSWORD)
                         },
                         placeholder = "••••••••",
                         visible = loginPassVisible,
-                        onToggleVisibility = { loginPassVisible = !loginPassVisible }
+                        onToggleVisibility = { loginPassVisible = !loginPassVisible },
+                        isError = passwordError != null
                     )
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage,
-                            color = KarsysBurgundy,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
+                    KarsysFieldErrorText(error = passwordError)
                 }
 
                 Button(
@@ -1151,6 +1167,7 @@ fun AuthModalSheet(
                 )
             }
         } else if (activeTab == AuthSheetTab.FORGOT_PASSWORD) {
+            val resetEmailError = fieldErrors[KarsysFormValidators.FIELD_EMAIL]
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Column {
                     FieldLabel("Correo de tu cuenta *")
@@ -1158,23 +1175,16 @@ fun AuthModalSheet(
                         value = resetEmail,
                         onValueChange = {
                             resetEmail = it
-                            onClearError()
+                            onClearFieldError(KarsysFormValidators.FIELD_EMAIL)
                         },
                         placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
                         singleLine = true,
+                        isError = resetEmailError != null,
                         shape = RoundedCornerShape(10.dp),
                         colors = karsysTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage,
-                            color = KarsysBurgundy,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
+                    KarsysFieldErrorText(error = resetEmailError)
                 }
                 Button(
                     onClick = { onRequestPasswordReset(resetEmail) },
@@ -1201,6 +1211,10 @@ fun AuthModalSheet(
                 }
             }
         } else {
+            val nameError = fieldErrors[KarsysFormValidators.FIELD_NAME]
+            val taxIdError = fieldErrors[KarsysFormValidators.FIELD_TAX_ID]
+            val emailError = fieldErrors[KarsysFormValidators.FIELD_EMAIL]
+            val passwordError = fieldErrors[KarsysFormValidators.FIELD_PASSWORD]
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1212,14 +1226,16 @@ fun AuthModalSheet(
                             value = regName,
                             onValueChange = {
                                 regName = it
-                                onClearError()
+                                onClearFieldError(KarsysFormValidators.FIELD_NAME)
                             },
                             placeholder = { Text("Ej. Juan Pérez", fontSize = 12.sp) },
                             singleLine = true,
+                            isError = nameError != null,
                             shape = RoundedCornerShape(10.dp),
                             colors = karsysTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        KarsysFieldErrorText(error = nameError)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         FieldLabel("Cédula o RIF *")
@@ -1227,14 +1243,16 @@ fun AuthModalSheet(
                             value = regDoc,
                             onValueChange = {
                                 regDoc = it
-                                onClearError()
+                                onClearFieldError(KarsysFormValidators.FIELD_TAX_ID)
                             },
                             placeholder = { Text("V-18456789", fontSize = 12.sp) },
                             singleLine = true,
+                            isError = taxIdError != null,
                             shape = RoundedCornerShape(10.dp),
                             colors = karsysTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        KarsysFieldErrorText(error = taxIdError)
                     }
                 }
 
@@ -1244,14 +1262,16 @@ fun AuthModalSheet(
                         value = regEmail,
                         onValueChange = {
                             regEmail = it
-                            onClearError()
+                            onClearFieldError(KarsysFormValidators.FIELD_EMAIL)
                         },
                         placeholder = { Text("juan@correo.com", fontSize = 12.5.sp) },
                         singleLine = true,
+                        isError = emailError != null,
                         shape = RoundedCornerShape(10.dp),
                         colors = karsysTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    KarsysFieldErrorText(error = emailError)
                 }
 
                 Column {
@@ -1260,21 +1280,14 @@ fun AuthModalSheet(
                         value = regPass,
                         onValueChange = {
                             regPass = it
-                            onClearError()
+                            onClearFieldError(KarsysFormValidators.FIELD_PASSWORD)
                         },
                         placeholder = "Mínimo 8 caracteres",
                         visible = regPassVisible,
-                        onToggleVisibility = { regPassVisible = !regPassVisible }
+                        onToggleVisibility = { regPassVisible = !regPassVisible },
+                        isError = passwordError != null
                     )
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage,
-                            color = KarsysBurgundy,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
+                    KarsysFieldErrorText(error = passwordError)
                 }
 
                 Button(
@@ -1589,14 +1602,7 @@ private fun ProfileFormField(
         colors = karsysTextFieldColors(),
         modifier = Modifier.fillMaxWidth()
     )
-    if (error != null) {
-        Text(
-            text = error,
-            color = KarsysBurgundy,
-            fontSize = 11.5.sp,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-    }
+    KarsysFieldErrorText(error = error)
 }
 
 /**
@@ -1867,23 +1873,21 @@ private fun TextCaptureStage(
     onSubmit: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = draftText,
-            onValueChange = onTextChange,
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 3,
-            label = { Text("Describe el repuesto") },
-            supportingText = {
-                Text("${draftText.length}/1000")
-            }
-        )
-        if (validationError != null) {
-            Text(
-                text = validationError,
-                color = KarsysBurgundy,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
+        Column {
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = onTextChange,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                isError = validationError != null,
+                colors = karsysTextFieldColors(),
+                shape = RoundedCornerShape(10.dp),
+                label = { Text("Describe el repuesto") },
+                supportingText = {
+                    Text("${draftText.length}/1000")
+                }
             )
+            KarsysFieldErrorText(error = validationError)
         }
         Button(
             onClick = onSubmit,
@@ -1943,20 +1947,18 @@ private fun TextAssistantResults(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                OutlinedTextField(
-                    value = clarificationReply,
-                    onValueChange = { clarificationReply = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    label = { Text("Tu respuesta") }
-                )
-                if (validationError != null) {
-                    Text(
-                        text = validationError,
-                        color = KarsysBurgundy,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                Column {
+                    OutlinedTextField(
+                        value = clarificationReply,
+                        onValueChange = { clarificationReply = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        isError = validationError != null,
+                        colors = karsysTextFieldColors(),
+                        shape = RoundedCornerShape(10.dp),
+                        label = { Text("Tu respuesta") }
                     )
+                    KarsysFieldErrorText(error = validationError)
                 }
                 Button(
                     onClick = { onAnswerClarification(clarificationReply) },
@@ -2525,7 +2527,8 @@ private fun PasswordOutlinedTextField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     visible: Boolean,
-    onToggleVisibility: () -> Unit
+    onToggleVisibility: () -> Unit,
+    isError: Boolean = false
 ) {
     OutlinedTextField(
         value = value,
@@ -2533,6 +2536,7 @@ private fun PasswordOutlinedTextField(
         placeholder = { Text(placeholder, fontSize = 12.5.sp) },
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         singleLine = true,
+        isError = isError,
         shape = RoundedCornerShape(10.dp),
         colors = karsysTextFieldColors(),
         trailingIcon = {
@@ -2565,11 +2569,15 @@ private fun FieldLabel(text: String) {
 private fun karsysTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = KarsysWhite,
     unfocusedContainerColor = KarsysSurfaceApp,
+    errorContainerColor = KarsysWhite,
     focusedBorderColor = KarsysTurquoise,
     unfocusedBorderColor = KarsysBorderDefault,
+    errorBorderColor = KarsysBurgundy,
     focusedTextColor = KarsysBlack,
     unfocusedTextColor = KarsysBlack,
-    cursorColor = KarsysTurquoise
+    errorTextColor = KarsysBlack,
+    cursorColor = KarsysTurquoise,
+    errorCursorColor = KarsysBurgundy
 )
 
 /**
@@ -2581,7 +2589,9 @@ fun ServerConfigModalSheet(
     isChecking: Boolean,
     serverReachable: Boolean?,
     onDismiss: () -> Unit,
-    onSaveAndTest: (String) -> Unit
+    onSaveAndTest: (String) -> Unit,
+    urlError: String? = null,
+    onClearUrlError: () -> Unit = {}
 ) {
     var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
 
@@ -2591,30 +2601,47 @@ fun ServerConfigModalSheet(
     ) {
         val statusText = when (serverReachable) {
             true -> "Conectado · Endpoint /ready respondió correctamente."
-            false -> "Sin respuesta · Verifica que NestJS esté corriendo y accesible desde el dispositivo."
+            false -> "Sin respuesta · Verifica que el servidor esté activo y accesible desde el dispositivo."
             null -> "Ingresa la URL base del servidor GraphQL (sin /graphql)."
         }
         OrderInfoNoteBox(
             title = "Estado del servidor (${BuildConfig.ENVIRONMENT_NAME})",
             text = statusText,
-            containerColor = if (serverReachable == true) KarsysSurfacePrimarySoft else KarsysSurfaceSubtle,
-            borderColor = if (serverReachable == true) KarsysBorderPrimary else KarsysBorderHairline,
-            textColor = KarsysTextSecondary,
-            titleColor = if (serverReachable == true) KarsysTurquoise else KarsysBlack
+            containerColor = when (serverReachable) {
+                true -> KarsysSurfacePrimarySoft
+                false -> KarsysSurfaceSecondarySoft
+                null -> KarsysSurfaceSubtle
+            },
+            borderColor = when (serverReachable) {
+                true -> KarsysBorderPrimary
+                false -> KarsysBorderSecondary
+                null -> KarsysBorderHairline
+            },
+            textColor = if (serverReachable == false) KarsysBurgundy else KarsysTextSecondary,
+            titleColor = when (serverReachable) {
+                true -> KarsysTurquoise
+                false -> KarsysBurgundy
+                null -> KarsysBlack
+            }
         )
 
         Column {
-            FieldLabel("URL base del servidor")
+            FieldLabel("URL base del servidor *")
             OutlinedTextField(
                 value = urlInput,
-                onValueChange = { urlInput = it },
+                onValueChange = {
+                    urlInput = it
+                    onClearUrlError()
+                },
                 placeholder = { Text(BuildConfig.API_BASE_URL, fontSize = 12.5.sp) },
                 singleLine = true,
                 enabled = !isChecking,
+                isError = urlError != null,
                 shape = RoundedCornerShape(10.dp),
                 colors = karsysTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
+            KarsysFieldErrorText(error = urlError)
         }
 
         FlowRow(
@@ -2623,7 +2650,12 @@ fun ServerConfigModalSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                onClick = { if (!isChecking) urlInput = BuildConfig.REMOTE_API_BASE_URL },
+                onClick = {
+                    if (!isChecking) {
+                        urlInput = BuildConfig.REMOTE_API_BASE_URL
+                        onClearUrlError()
+                    }
+                },
                 shape = RoundedCornerShape(999.dp),
                 color = KarsysSurfacePrimarySoft,
                 border = BorderStroke(1.dp, KarsysBorderPrimary)
@@ -2637,7 +2669,12 @@ fun ServerConfigModalSheet(
                 )
             }
             Surface(
-                onClick = { if (!isChecking) urlInput = "http://10.0.2.2:3000" },
+                onClick = {
+                    if (!isChecking) {
+                        urlInput = "http://10.0.2.2:3000"
+                        onClearUrlError()
+                    }
+                },
                 shape = RoundedCornerShape(999.dp),
                 color = KarsysSurfaceApp,
                 border = BorderStroke(1.dp, KarsysBorderDefault)
@@ -2651,7 +2688,12 @@ fun ServerConfigModalSheet(
                 )
             }
             Surface(
-                onClick = { if (!isChecking) urlInput = "http://127.0.0.1:3000" },
+                onClick = {
+                    if (!isChecking) {
+                        urlInput = "http://127.0.0.1:3000"
+                        onClearUrlError()
+                    }
+                },
                 shape = RoundedCornerShape(999.dp),
                 color = KarsysSurfaceApp,
                 border = BorderStroke(1.dp, KarsysBorderDefault)
@@ -2681,7 +2723,7 @@ fun ServerConfigModalSheet(
             }
             Button(
                 onClick = { onSaveAndTest(urlInput) },
-                enabled = !isChecking && urlInput.isNotBlank(),
+                enabled = !isChecking,
                 modifier = Modifier.weight(1.7f),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -2931,6 +2973,10 @@ fun PartDetailModalSheet(
         }
 
         HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
+
+        partPrice?.errorMessage?.let { priceError ->
+            KarsysErrorBanner(message = priceError)
+        }
 
         val livePrice = partPrice?.price
         val quoteRequired = livePrice?.quoteRequired ?: part.quoteRequired

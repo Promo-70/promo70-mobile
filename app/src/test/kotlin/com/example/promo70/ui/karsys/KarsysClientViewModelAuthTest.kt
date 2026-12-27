@@ -1,14 +1,18 @@
 package com.example.promo70.ui.karsys
 
 import com.example.promo70.data.remote.KarsysGraphQlException
+import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.InMemorySessionRepository
 import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.data.repository.PersistedCustomerWorkspace
+import com.example.promo70.domain.KarsysErrorMapper
+import com.example.promo70.domain.KarsysFormValidators
 import com.example.promo70.model.AuthSession
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.RegistrationOutcome
+import com.example.promo70.ui.karsys.components.ToastTone
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -196,10 +200,130 @@ class KarsysClientViewModelAuthTest {
 
         viewModel.resendVerificationEmail("ana.perez")
         assertTrue(repo.resendRequests.isEmpty())
-        assertEquals("[VAL-001] Ingresa el correo de tu cuenta.", viewModel.uiState.value.authErrorMessage)
+        assertEquals(
+            "Ingresa un correo electrónico válido.",
+            viewModel.uiState.value.authFieldErrors[KarsysFormValidators.FIELD_EMAIL]
+        )
 
         viewModel.resendVerificationEmail("ana@example.test")
         assertEquals(listOf("ana@example.test"), repo.resendRequests)
+        assertEquals(ToastTone.SUCCESS, viewModel.uiState.value.toastTone)
+    }
+
+    @Test
+    fun login_emptyFields_blocksSubmitAndMarksBothFields() = runTest {
+        val repo = FakeAuthRepository()
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("   ", "")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isGuest)
+        assertTrue(state.activeModal is KarsysActiveModal.Auth)
+        assertTrue(state.authFieldErrors.containsKey(KarsysFormValidators.FIELD_IDENTIFIER))
+        assertTrue(state.authFieldErrors.containsKey(KarsysFormValidators.FIELD_PASSWORD))
+
+        viewModel.clearAuthFieldError(KarsysFormValidators.FIELD_IDENTIFIER)
+        assertTrue(!viewModel.uiState.value.authFieldErrors.containsKey(KarsysFormValidators.FIELD_IDENTIFIER))
+        assertTrue(viewModel.uiState.value.authFieldErrors.containsKey(KarsysFormValidators.FIELD_PASSWORD))
+    }
+
+    @Test
+    fun login_backendFieldValidation_mapsErrorDirectlyToField() = runTest {
+        val repo = FakeAuthRepository().apply {
+            loginError = KarsysGraphQlException(
+                message = "El formato del identificador no es válido.",
+                code = "VAL-001",
+                field = "login",
+                reason = "INVALID"
+            )
+        }
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isGuest)
+        assertTrue(state.activeModal is KarsysActiveModal.Auth)
+        assertEquals(
+            "El formato del identificador no es válido.",
+            state.authFieldErrors[KarsysFormValidators.FIELD_IDENTIFIER]
+        )
+    }
+
+    @Test
+    fun login_technicalNetworkFailure_showsHomologatedSpanishMessage() = runTest {
+        val repo = FakeAuthRepository().apply {
+            loginError = KarsysNetworkException(
+                "Error HTTP 502 en https://promo70api.example.com/graphql: <html>Bad Gateway</html>"
+            )
+        }
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isGuest)
+        assertTrue(state.activeModal is KarsysActiveModal.Auth)
+        assertEquals(KarsysErrorMapper.MESSAGE_NETWORK, state.authErrorMessage)
+    }
+
+    @Test
+    fun login_unauthenticatedWithEnglishOrTechnicalMessage_showsInvalidCredentials() = runTest {
+        val repo = FakeAuthRepository().apply {
+            loginError = KarsysGraphQlException(
+                message = "Invalid credentials",
+                code = "UNAUTHENTICATED"
+            )
+        }
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("ana@example.test", "clave-incorrecta")
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isGuest)
+        assertTrue(state.activeModal is KarsysActiveModal.Auth)
+        assertEquals(KarsysErrorMapper.MSG_INVALID_CREDENTIALS, state.authErrorMessage)
+        assertTrue(state.authFieldErrors.isEmpty())
+    }
+
+    @Test
+    fun login_unauthenticatedWithSessionReason_preservesSpecificSessionMessage() = runTest {
+        val repo = FakeAuthRepository().apply {
+            loginError = KarsysGraphQlException(
+                message = "Session idle",
+                code = "UNAUTHENTICATED",
+                extensionReason = "SESSION_IDLE"
+            )
+        }
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal()
+
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        assertEquals(
+            KarsysErrorMapper.MESSAGE_SESSION_IDLE,
+            viewModel.uiState.value.authErrorMessage
+        )
+    }
+
+    @Test
+    fun forgotPassword_invalidEmail_blocksRequestAndMarksEmailField() = runTest {
+        val repo = FakeAuthRepository()
+        val viewModel = createViewModel(repo)
+        viewModel.openAuthModal(initialTab = AuthSheetTab.FORGOT_PASSWORD)
+
+        viewModel.requestPasswordReset("correo-invalido")
+
+        assertTrue(repo.resetRequests.isEmpty())
+        assertEquals(
+            "Ingresa un correo electrónico válido.",
+            viewModel.uiState.value.authFieldErrors[KarsysFormValidators.FIELD_EMAIL]
+        )
     }
 
     @Test

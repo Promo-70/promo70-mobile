@@ -20,6 +20,7 @@ import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
 import com.example.promo70.model.VehicleModelSpec
+import com.example.promo70.ui.karsys.components.ToastTone
 
 /**
  * Pestañas inferiores principales de la aplicación móvil de clientes Karsys.
@@ -223,11 +224,16 @@ data class KarsysClientUiState(
     val cartContextLabel: String = DEFAULT_CART_CONTEXT,
     val selectedDeliveryMode: DeliveryMode = DeliveryMode.STORE_PICKUP,
     val deliveryAddress: String = "",
+    val deliveryAddressError: String? = null,
     val activeModal: KarsysActiveModal = KarsysActiveModal.None,
     val authErrorMessage: String? = null,
+    val authFieldErrors: Map<String, String> = emptyMap(),
     val authNotice: AuthNotice? = null,
     val addVehicleVariantError: String? = null,
+    val addVehicleFieldErrors: Map<String, String> = emptyMap(),
+    val serverUrlError: String? = null,
     val toastMessage: String? = null,
+    val toastTone: ToastTone = ToastTone.INFO,
     val permissions: PermissionSet = PermissionSet.NONE,
     val profileUpdatedAtLabel: String? = null,
     val profileForm: ProfileFormState? = null,
