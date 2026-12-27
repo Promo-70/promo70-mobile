@@ -14,8 +14,10 @@ import com.example.promo70.data.repository.InMemorySessionRepository
 import com.example.promo70.data.repository.KarsysClientRepository
 import com.example.promo70.data.repository.PersistedCustomerWorkspace
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.domain.KarsysFormValidators
 import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
+import com.example.promo70.ui.karsys.components.ToastTone
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
@@ -150,6 +152,7 @@ class KarsysClientViewModelTest {
         )
         viewModel.addPartToCart("p-elantra-1")
         viewModel.selectDeliveryMode(DeliveryMode.DISPATCH)
+        viewModel.updateDeliveryAddress("Av. Francisco de Miranda, Chacao")
 
         // Como invitado, confirmar compra abre el AuthModal con acción CHECKOUT
         viewModel.submitQuickOrder()
@@ -291,7 +294,7 @@ class KarsysClientViewModelTest {
     @Test
     fun shortPassword_rejectsRegistrationWithVal002Error() = runTest {
         val viewModel = createViewModel()
-        viewModel.openAuthModal()
+        viewModel.openAuthModal(initialTab = AuthSheetTab.REGISTER)
 
         viewModel.submitRegistration(
             name = "Juan Pérez",
@@ -302,7 +305,112 @@ class KarsysClientViewModelTest {
 
         val state = viewModel.uiState.value
         assertTrue(state.isGuest)
-        assertTrue(state.authErrorMessage.orEmpty().contains("[VAL-002]"))
+        assertTrue(state.activeModal is KarsysActiveModal.Auth)
+        assertTrue(
+            state.authFieldErrors[KarsysFormValidators.FIELD_PASSWORD]
+                .orEmpty()
+                .contains("8 caracteres")
+        )
+    }
+
+    @Test
+    fun dispatchCheckout_withoutAddress_blocksOrderAndSetsDeliveryAddressError() = runTest {
+        val viewModel = createViewModel()
+        viewModel.signInWithDemoProfile("particular")
+        viewModel.addPartToCart("p-elantra-2")
+        viewModel.openQuickOrderModal()
+        viewModel.selectDeliveryMode(DeliveryMode.DISPATCH)
+
+        viewModel.submitQuickOrder()
+
+        val state = viewModel.uiState.value
+        assertEquals(KarsysActiveModal.QuickOrder, state.activeModal)
+        assertNotNull(state.deliveryAddressError)
+        assertEquals(1, state.totalCartQuantity)
+
+        viewModel.updateDeliveryAddress("Av. Lara con Bracamonte")
+        assertNull(viewModel.uiState.value.deliveryAddressError)
+        viewModel.submitQuickOrder()
+        assertEquals(KarsysActiveModal.None, viewModel.uiState.value.activeModal)
+        assertTrue(viewModel.uiState.value.cartItems.isEmpty())
+    }
+
+    @Test
+    fun addVehicle_invalidPlate_blocksSaveAndMarksPlateField() = runTest {
+        val viewModel = createViewModel()
+        viewModel.signInWithDemoProfile("particular")
+        val initialCount = viewModel.uiState.value.savedVehicles.size
+
+        viewModel.openAddVehicleModal()
+        viewModel.saveNewVehicle(
+            brand = "Chevrolet",
+            model = "Aveo",
+            year = 2012,
+            variantValue = "1.6L DOHC",
+            alias = "Aveo Casa",
+            plate = "A1!"
+        )
+
+        val state = viewModel.uiState.value
+        assertEquals(KarsysActiveModal.AddVehicle, state.activeModal)
+        assertEquals(initialCount, state.savedVehicles.size)
+        assertTrue(state.addVehicleFieldErrors.containsKey(KarsysFormValidators.FIELD_PLATE))
+
+        viewModel.clearAddVehicleFieldError(KarsysFormValidators.FIELD_PLATE)
+        assertFalse(viewModel.uiState.value.addVehicleFieldErrors.containsKey(KarsysFormValidators.FIELD_PLATE))
+    }
+
+    @Test
+    fun serverConfig_invalidOrUnreachableUrl_keepsModalOpenAndMarksError() = runTest {
+        val delegate = DefaultKarsysClientRepository(sessionRepository = InMemorySessionRepository())
+        val unreachableRepo = object : KarsysClientRepository by delegate {
+            override suspend fun checkServerReadiness(): Boolean = false
+        }
+        val viewModel = createViewModel(repository = unreachableRepo)
+
+        viewModel.openServerConfigModal()
+        viewModel.updateServerUrlAndTest("ftp://servidor invalido")
+
+        assertEquals(KarsysActiveModal.ServerConfig, viewModel.uiState.value.activeModal)
+        assertNotNull(viewModel.uiState.value.serverUrlError)
+
+        viewModel.clearServerUrlError()
+        assertNull(viewModel.uiState.value.serverUrlError)
+
+        viewModel.updateServerUrlAndTest("https://api.karsys.example.com")
+        assertEquals(KarsysActiveModal.ServerConfig, viewModel.uiState.value.activeModal)
+        assertEquals(false, viewModel.uiState.value.serverReachable)
+        assertEquals(ToastTone.ERROR, viewModel.uiState.value.toastTone)
+        assertFalse(viewModel.uiState.value.toastMessage.orEmpty().contains("https://"))
+    }
+
+    @Test
+    fun profileEdit_invalidFields_blocksSaveAndMarksFieldErrors() = runTest {
+        val repo = FakeProfileRepository(
+            profile = sampleProfile,
+            snapshot = ProfileSnapshot(sampleProfile, PermissionSet.NONE, 1L, false)
+        )
+        val viewModel = createViewModel(repository = repo)
+        viewModel.submitLogin("ana@example.test", "clave-segura-1")
+
+        viewModel.startProfileEdit()
+        viewModel.updateProfileForm {
+            it.copy(
+                name = "",
+                taxId = "12",
+                contactEmail = "correo-malo",
+                phone = "99"
+            )
+        }
+        viewModel.saveProfile()
+
+        val form = viewModel.uiState.value.profileForm
+        assertNotNull(form)
+        assertNull(repo.lastUpdate)
+        assertTrue(form!!.fieldErrors.containsKey(KarsysFormValidators.FIELD_NAME))
+        assertTrue(form.fieldErrors.containsKey(KarsysFormValidators.FIELD_TAX_ID))
+        assertTrue(form.fieldErrors.containsKey(KarsysFormValidators.FIELD_EMAIL))
+        assertTrue(form.fieldErrors.containsKey(KarsysFormValidators.FIELD_PHONE))
     }
 
     @Test

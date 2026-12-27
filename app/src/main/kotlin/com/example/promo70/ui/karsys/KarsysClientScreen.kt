@@ -76,6 +76,7 @@ import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
 import com.example.promo70.ui.karsys.components.ServerConfigModalSheet
 import com.example.promo70.ui.karsys.components.SyncOrdersDialogOverlay
+import com.example.promo70.ui.karsys.components.ToastTone
 import com.example.promo70.ui.karsys.components.UnifiedSearchAndAssistantHub
 import com.example.promo70.ui.karsys.components.VariantPromptBanner
 import com.example.promo70.ui.karsys.components.VehiclePickerModalSheet
@@ -155,12 +156,14 @@ fun KarsysClientScreen(
         onOpenAddVehicle = viewModel::openAddVehicleModal,
         onSaveNewVehicle = viewModel::saveNewVehicle,
         onClearAddVehicleVariantError = viewModel::clearAddVehicleVariantError,
+        onClearAddVehicleFieldError = viewModel::clearAddVehicleFieldError,
         onDeleteSavedVehicle = viewModel::deleteSavedVehicle,
         onRepeatPurchase = viewModel::repeatPreviousPurchase,
         onOpenCancelOrder = viewModel::openCancelOrderModal,
         onConfirmCancelOrder = viewModel::confirmOrderCancellation,
         onOpenAuth = { viewModel.openAuthModal() },
         onClearAuthError = viewModel::clearAuthError,
+        onClearAuthFieldError = viewModel::clearAuthFieldError,
         onLogin = viewModel::submitLogin,
         onRegister = { name, doc, email, pass ->
             viewModel.submitRegistration(name, doc, email, pass)
@@ -178,6 +181,7 @@ fun KarsysClientScreen(
         onCloseModal = viewModel::closeModal,
         onOpenServerConfig = viewModel::openServerConfigModal,
         onSaveServerConfig = viewModel::updateServerUrlAndTest,
+        onClearServerUrlError = viewModel::clearServerUrlError,
         onSelectVariantPromptOption = viewModel::resolveVehicleSearchVariantPrompt,
         onDeliveryAddressChange = viewModel::updateDeliveryAddress,
         onRequestQuote = viewModel::requestQuoteForPart,
@@ -264,6 +268,9 @@ fun KarsysClientScreenContent(
     modifier: Modifier = Modifier,
     onOpenServerConfig: () -> Unit = {},
     onSaveServerConfig: (String) -> Unit = {},
+    onClearServerUrlError: () -> Unit = {},
+    onClearAddVehicleFieldError: (String) -> Unit = {},
+    onClearAuthFieldError: (String) -> Unit = {},
     onSelectVariantPromptOption: (VariantPromptOption) -> Unit = {},
     onDeliveryAddressChange: (String) -> Unit = {},
     onRequestQuote: (String) -> Unit = {},
@@ -398,9 +405,11 @@ fun KarsysClientScreenContent(
                     .align(Alignment.TopCenter)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
+                val isErrorToast = uiState.toastTone == ToastTone.ERROR
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = KarsysBlack.copy(alpha = 0.94f),
+                    color = if (isErrorToast) KarsysBurgundy else KarsysBlack.copy(alpha = 0.94f),
+                    border = if (isErrorToast) BorderStroke(1.dp, KarsysBorderSecondary) else null,
                     shadowElevation = 8.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -462,7 +471,9 @@ fun KarsysClientScreenContent(
                     onClearVariantError = onClearAddVehicleVariantError,
                     onDismiss = onCloseModal,
                     onSaveVehicle = onSaveNewVehicle,
-                    vehicleCatalog = uiState.vehicleCatalog
+                    vehicleCatalog = uiState.vehicleCatalog,
+                    fieldErrors = uiState.addVehicleFieldErrors,
+                    onClearFieldError = onClearAddVehicleFieldError
                 )
             }
         }
@@ -491,7 +502,9 @@ fun KarsysClientScreenContent(
                     onDemoSignIn = onDemoSignIn,
                     authNotice = uiState.authNotice,
                     onResendVerification = onResendVerification,
-                    onRequestPasswordReset = onRequestPasswordReset
+                    onRequestPasswordReset = onRequestPasswordReset,
+                    fieldErrors = uiState.authFieldErrors,
+                    onClearFieldError = onClearAuthFieldError
                 )
             }
         }
@@ -568,7 +581,9 @@ fun KarsysClientScreenContent(
                     isChecking = uiState.isCheckingServer,
                     serverReachable = uiState.serverReachable,
                     onDismiss = onCloseModal,
-                    onSaveAndTest = onSaveServerConfig
+                    onSaveAndTest = onSaveServerConfig,
+                    urlError = uiState.serverUrlError,
+                    onClearUrlError = onClearServerUrlError
                 )
             }
         }

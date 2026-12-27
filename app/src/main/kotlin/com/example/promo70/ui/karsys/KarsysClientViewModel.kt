@@ -15,6 +15,8 @@ import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.data.repository.PersistedCustomerWorkspace
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.DomainErrorCode
+import com.example.promo70.domain.KarsysErrorMapper
+import com.example.promo70.domain.KarsysFormValidators
 import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
 import com.example.promo70.model.AccountType
@@ -37,6 +39,7 @@ import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
 import com.example.promo70.model.VehicleFilterSource
 import com.example.promo70.model.VehicleModelSpec
+import com.example.promo70.ui.karsys.components.ToastTone
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -97,7 +100,10 @@ class KarsysClientViewModel(
     private fun observeSessionExpiration() {
         viewModelScope.launch {
             repository.sessionExpired.collect {
-                clearCustomerState(toast = "Tu sesión expiró. Inicia sesión de nuevo.")
+                clearCustomerState(
+                    toast = KarsysErrorMapper.MESSAGE_SESSION_EXPIRED,
+                    tone = ToastTone.ERROR
+                )
             }
         }
     }
@@ -183,7 +189,10 @@ class KarsysClientViewModel(
             if (existingSession.isAuthenticated) {
                 val restored = repository.restoreAuthenticatedWorkspace(existingSession)
                 if (restored == null) {
-                    clearCustomerState(toast = "Tu sesión expiró. Inicia sesión de nuevo.")
+                    clearCustomerState(
+                        toast = KarsysErrorMapper.MESSAGE_SESSION_EXPIRED,
+                        tone = ToastTone.ERROR
+                    )
                 } else {
                     val (profile, workspace) = restored
                     _uiState.update {
@@ -255,7 +264,8 @@ class KarsysClientViewModel(
                 pendingVariantPrompt = null,
                 activeCategory = PartCategory.ALL,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Filtros reiniciados · Mostrando todo el catálogo"
+                toastMessage = "Filtros reiniciados · Mostrando todo el catálogo",
+                toastTone = ToastTone.INFO
             )
         }
     }
@@ -293,7 +303,7 @@ class KarsysClientViewModel(
                         state.copy(
                             partPrice = current.copy(
                                 isLoading = false,
-                                errorMessage = error.message ?: "No se pudo consultar el precio."
+                                errorMessage = KarsysErrorMapper.formatUserMessage(error, timeZone)
                             )
                         )
                     }
@@ -307,7 +317,7 @@ class KarsysClientViewModel(
     }
 
     fun dismissToast() {
-        _uiState.update { it.copy(toastMessage = null) }
+        _uiState.update { it.copy(toastMessage = null, toastTone = ToastTone.INFO) }
     }
 
     fun closeModal() {
@@ -316,8 +326,12 @@ class KarsysClientViewModel(
             it.copy(
                 activeModal = restoredAssistant ?: KarsysActiveModal.None,
                 authErrorMessage = null,
+                authFieldErrors = emptyMap(),
                 authNotice = null,
                 addVehicleVariantError = null,
+                addVehicleFieldErrors = emptyMap(),
+                deliveryAddressError = null,
+                serverUrlError = null,
                 profileForm = null
             )
         }
@@ -344,25 +358,47 @@ class KarsysClientViewModel(
     // =========================================================================
 
     fun openServerConfigModal() {
-        _uiState.update { it.copy(activeModal = KarsysActiveModal.ServerConfig) }
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.ServerConfig,
+                serverUrlError = null
+            )
+        }
+    }
+
+    fun clearServerUrlError() {
+        _uiState.update { it.copy(serverUrlError = null) }
     }
 
     fun updateServerUrlAndTest(rawUrl: String) {
+        val validationErrors = KarsysFormValidators.validateServerUrl(rawUrl)
+        val urlError = validationErrors[KarsysFormValidators.FIELD_SERVER_URL]
+        if (urlError != null) {
+            _uiState.update { it.copy(serverUrlError = urlError) }
+            return
+        }
+
         viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingServer = true) }
+            _uiState.update { it.copy(isCheckingServer = true, serverUrlError = null) }
             val normalized = repository.setServerBaseUrl(rawUrl)
-            val reachable = repository.checkServerReadiness()
+            val reachable = try {
+                repository.checkServerReadiness()
+            } catch (_: Throwable) {
+                false
+            }
             _uiState.update {
                 it.copy(
                     serverBaseUrl = normalized,
                     serverReachable = reachable,
                     isCheckingServer = false,
-                    activeModal = KarsysActiveModal.None,
+                    serverUrlError = if (reachable) null else KarsysErrorMapper.MESSAGE_NETWORK,
+                    activeModal = if (reachable) KarsysActiveModal.None else KarsysActiveModal.ServerConfig,
                     toastMessage = if (reachable) {
-                        "Servidor conectado: $normalized"
+                        "Servidor conectado correctamente."
                     } else {
-                        DomainErrorCode.BACKEND_UNAVAILABLE.formatWithDetail("No responde $normalized/ready")
-                    }
+                        KarsysErrorMapper.MESSAGE_NETWORK
+                    },
+                    toastTone = if (reachable) ToastTone.SUCCESS else ToastTone.ERROR
                 )
             }
             if (reachable) {
@@ -383,7 +419,8 @@ class KarsysClientViewModel(
                     it.copy(
                         isNetworkConnected = false,
                         serverReachable = false,
-                        toastMessage = "Sin conexión a internet"
+                        toastMessage = "Sin conexión a internet",
+                        toastTone = ToastTone.ERROR
                     )
                 }
             }
@@ -523,7 +560,8 @@ class KarsysClientViewModel(
                 vehicleSearchParts = null,
                 pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Filtrando para ${filter.fullReferenceLabel}"
+                toastMessage = "Filtrando para ${filter.fullReferenceLabel}",
+                toastTone = ToastTone.INFO
             )
         }
         triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
@@ -573,7 +611,8 @@ class KarsysClientViewModel(
                 vehicleSearchParts = null,
                 pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Filtrando para ${filter.fullReferenceLabel}"
+                toastMessage = "Filtrando para ${filter.fullReferenceLabel}",
+                toastTone = ToastTone.INFO
             )
         }
         triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
@@ -610,7 +649,8 @@ class KarsysClientViewModel(
                 pendingVariantPrompt = null,
                 activeTab = KarsysBottomTab.CATALOG,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Filtrando por ${saved.brand} ${saved.model} ${saved.year}"
+                toastMessage = "Filtrando por ${saved.brand} ${saved.model} ${saved.year}",
+                toastTone = ToastTone.INFO
             )
         }
         triggerRemoteVehicleSearch(filter = filter, determinantValue = null)
@@ -704,7 +744,8 @@ class KarsysClientViewModel(
                 vehicleSearchParts = null,
                 pendingVariantPrompt = null,
                 activeModal = KarsysActiveModal.None,
-                toastMessage = "Mostrando todos los productos"
+                toastMessage = "Mostrando todos los productos",
+                toastTone = ToastTone.INFO
             )
         }
     }
@@ -757,7 +798,8 @@ class KarsysClientViewModel(
                         modelId = filter.modelId ?: spec?.modelId,
                         carId = syncedVehicle.carId
                     ),
-                    toastMessage = "${syncedVehicle.brand} ${syncedVehicle.model} guardado en Mis Vehículos"
+                    toastMessage = "${syncedVehicle.brand} ${syncedVehicle.model} guardado en Mis Vehículos",
+                    toastTone = ToastTone.SUCCESS
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -775,7 +817,8 @@ class KarsysClientViewModel(
         _uiState.update {
             it.copy(
                 activeModal = KarsysActiveModal.AddVehicle,
-                addVehicleVariantError = null
+                addVehicleVariantError = null,
+                addVehicleFieldErrors = emptyMap()
             )
         }
     }
@@ -789,12 +832,16 @@ class KarsysClientViewModel(
         plate: String
     ) {
         val spec = findVehicleSpecInState(brand, model) ?: return
-        if (spec.variantName != null && variantValue.isBlank()) {
+        val fieldErrors = KarsysFormValidators.validateVehicle(
+            variantName = spec.variantName,
+            variantValue = variantValue,
+            plate = plate
+        )
+        if (fieldErrors.isNotEmpty()) {
             _uiState.update {
                 it.copy(
-                    addVehicleVariantError = DomainErrorCode.DETERMINANT_VARIANT_REQUIRED.formatWithDetail(
-                        "Selecciona ${spec.variantName} para guardar este vehículo."
-                    )
+                    addVehicleFieldErrors = fieldErrors,
+                    addVehicleVariantError = fieldErrors[KarsysFormValidators.FIELD_VARIANT]
                 )
             }
             return
@@ -838,7 +885,9 @@ class KarsysClientViewModel(
                     ),
                     activeModal = KarsysActiveModal.None,
                     addVehicleVariantError = null,
-                    toastMessage = "$brand $model $year guardado en Mis Vehículos"
+                    addVehicleFieldErrors = emptyMap(),
+                    toastMessage = "$brand $model $year guardado en Mis Vehículos",
+                    toastTone = ToastTone.SUCCESS
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -846,7 +895,17 @@ class KarsysClientViewModel(
     }
 
     fun clearAddVehicleVariantError() {
-        _uiState.update { it.copy(addVehicleVariantError = null) }
+        clearAddVehicleFieldError(KarsysFormValidators.FIELD_VARIANT)
+    }
+
+    fun clearAddVehicleFieldError(field: String) {
+        _uiState.update { state ->
+            val updatedErrors = state.addVehicleFieldErrors - field
+            state.copy(
+                addVehicleFieldErrors = updatedErrors,
+                addVehicleVariantError = updatedErrors[KarsysFormValidators.FIELD_VARIANT]
+            )
+        }
     }
 
     fun deleteSavedVehicle(vehiclePublicId: String) {
@@ -863,7 +922,8 @@ class KarsysClientViewModel(
                     savedVehicles = remaining,
                     activeVehicleFilter = updatedFilter,
                     vehicleSearchParts = if (updatedFilter == null) null else state.vehicleSearchParts,
-                    toastMessage = "Eliminado de Mis Vehículos"
+                    toastMessage = "Eliminado de Mis Vehículos",
+                    toastTone = ToastTone.INFO
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -908,7 +968,8 @@ class KarsysClientViewModel(
                     inlinePartVariants = updatedInline,
                     activeVehicleFilter = updatedFilter,
                     savedVehicles = updatedSaved,
-                    toastMessage = "Variante confirmada: $variantValue"
+                    toastMessage = "Variante confirmada: $variantValue",
+                    toastTone = ToastTone.SUCCESS
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -922,11 +983,21 @@ class KarsysClientViewModel(
     fun requestQuoteForPart(partId: String) {
         val part = findPartByIdInState(partId) ?: return
         if (!quotesEnabled) {
-            _uiState.update { it.copy(toastMessage = "Cotizaciones disponibles próximamente") }
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Cotizaciones disponibles próximamente",
+                    toastTone = ToastTone.INFO
+                )
+            }
             return
         }
         if (_uiState.value.isOffline) {
-            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión",
+                    toastTone = ToastTone.ERROR
+                )
+            }
             return
         }
         if (_uiState.value.isGuest) {
@@ -968,7 +1039,12 @@ class KarsysClientViewModel(
     fun convertQuote(publicId: String) {
         if (!quotesEnabled) return
         if (_uiState.value.isOffline) {
-            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión",
+                    toastTone = ToastTone.ERROR
+                )
+            }
             return
         }
         _uiState.update { it.copy(quotesState = it.quotesState.copy(busyQuoteId = publicId)) }
@@ -996,7 +1072,8 @@ class KarsysClientViewModel(
                                 busyQuoteId = null,
                                 requoteOfferFor = null
                             ),
-                            toastMessage = "Cotización ${quote.orderNumber} confirmada como pedido."
+                            toastMessage = "Cotización ${quote.orderNumber} confirmada como pedido.",
+                            toastTone = ToastTone.SUCCESS
                         )
                     }
                 },
@@ -1004,7 +1081,8 @@ class KarsysClientViewModel(
                     _uiState.update {
                         it.copy(
                             quotesState = it.quotesState.copy(busyQuoteId = null),
-                            toastMessage = failure.message ?: "No se pudo convertir la cotización."
+                            toastMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone),
+                            toastTone = ToastTone.ERROR
                         )
                     }
                 }
@@ -1015,7 +1093,12 @@ class KarsysClientViewModel(
     fun requoteQuote(publicId: String) {
         if (!quotesEnabled) return
         if (_uiState.value.isOffline) {
-            _uiState.update { it.copy(toastMessage = "Requiere conexión") }
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión",
+                    toastTone = ToastTone.ERROR
+                )
+            }
             return
         }
         _uiState.update { it.copy(quotesState = it.quotesState.copy(busyQuoteId = publicId)) }
@@ -1030,7 +1113,8 @@ class KarsysClientViewModel(
                                 requoteOfferFor = null
                             ),
                             activeModal = KarsysActiveModal.Quotes,
-                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}."
+                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}.",
+                            toastTone = ToastTone.SUCCESS
                         )
                     }
                 },
@@ -1038,7 +1122,8 @@ class KarsysClientViewModel(
                     _uiState.update {
                         it.copy(
                             quotesState = it.quotesState.copy(busyQuoteId = null),
-                            toastMessage = failure.message ?: "No se pudo recotizar."
+                            toastMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone),
+                            toastTone = ToastTone.ERROR
                         )
                     }
                 }
@@ -1065,7 +1150,8 @@ class KarsysClientViewModel(
                             quotesState = state.quotesState.copy(
                                 quotes = listOf(quote) + state.quotesState.quotes.filterNot { it.publicId == quote.publicId }
                             ),
-                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}."
+                            toastMessage = "Cotización ${quote.orderNumber} solicitada. Vigente hasta ${formatQuoteValidUntil(quote.validUntil)}.",
+                            toastTone = ToastTone.SUCCESS
                         )
                     }
                 },
@@ -1075,7 +1161,8 @@ class KarsysClientViewModel(
                         it.copy(
                             pendingQuotePublicId = if (keepId) publicId else null,
                             pendingQuotePartId = if (keepId) partId else null,
-                            toastMessage = failure.message ?: "No se pudo solicitar la cotización."
+                            toastMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone),
+                            toastTone = ToastTone.ERROR
                         )
                     }
                 }
@@ -1101,7 +1188,8 @@ class KarsysClientViewModel(
                 _uiState.update {
                     it.copy(
                         quotesState = it.quotesState.copy(isLoading = false),
-                        toastMessage = failure.message ?: "No se pudieron cargar las cotizaciones."
+                        toastMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone),
+                        toastTone = ToastTone.ERROR
                     )
                 }
             }
@@ -1157,7 +1245,8 @@ class KarsysClientViewModel(
                 it.copy(
                     toastMessage = DomainErrorCode.DETERMINANT_VARIANT_REQUIRED.formatWithDetail(
                         "Elige $requiredVarName antes de agregar."
-                    )
+                    ),
+                    toastTone = ToastTone.ERROR
                 )
             }
             return
@@ -1197,7 +1286,8 @@ class KarsysClientViewModel(
             current.copy(
                 cartItems = updatedItems,
                 cartContextLabel = contextLabel,
-                toastMessage = "Agregado: ${part.name}"
+                toastMessage = "Agregado: ${part.name}",
+                toastTone = ToastTone.SUCCESS
             )
         }
     }
@@ -1228,20 +1318,46 @@ class KarsysClientViewModel(
 
     fun openQuickOrderModal() {
         if (_uiState.value.cartItems.isEmpty()) return
-        _uiState.update { it.copy(activeModal = KarsysActiveModal.QuickOrder) }
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.QuickOrder,
+                deliveryAddressError = null
+            )
+        }
     }
 
     fun selectDeliveryMode(mode: DeliveryMode) {
-        _uiState.update { it.copy(selectedDeliveryMode = mode) }
+        _uiState.update {
+            it.copy(
+                selectedDeliveryMode = mode,
+                deliveryAddressError = if (mode == DeliveryMode.DISPATCH) it.deliveryAddressError else null
+            )
+        }
     }
 
     fun updateDeliveryAddress(address: String) {
-        _uiState.update { it.copy(deliveryAddress = address) }
+        _uiState.update {
+            it.copy(
+                deliveryAddress = address,
+                deliveryAddressError = null
+            )
+        }
     }
 
     fun submitQuickOrder() {
         val current = _uiState.value
         if (current.cartItems.isEmpty()) return
+
+        val addressErrors = KarsysFormValidators.validateDeliveryAddress(
+            deliveryMode = current.selectedDeliveryMode,
+            address = current.deliveryAddress
+        )
+        val addressError = addressErrors[KarsysFormValidators.FIELD_ADDRESS]
+        if (addressError != null) {
+            _uiState.update { it.copy(deliveryAddressError = addressError) }
+            return
+        }
+
         if (current.isGuest) {
             openAuthModal(
                 pendingAction = PendingAuthAction.CHECKOUT,
@@ -1324,9 +1440,11 @@ class KarsysClientViewModel(
                 repeatHistory = listOf(newRepeat) + state.repeatHistory,
                 cartItems = emptyList(),
                 deliveryAddress = "",
+                deliveryAddressError = null,
                 activeModal = KarsysActiveModal.None,
                 activeTab = KarsysBottomTab.ORDERS,
-                toastMessage = toast
+                toastMessage = toast,
+                toastTone = ToastTone.SUCCESS
             )
         }
         persistCurrentCustomerWorkspace()
@@ -1354,7 +1472,8 @@ class KarsysClientViewModel(
                 state.copy(
                     orders = updated,
                     activeModal = KarsysActiveModal.None,
-                    toastMessage = "Pedido cancelado"
+                    toastMessage = "Pedido cancelado",
+                    toastTone = ToastTone.INFO
                 )
             }
             persistCurrentCustomerWorkspace()
@@ -1384,19 +1503,37 @@ class KarsysClientViewModel(
                     pendingAction = pendingAction,
                     initialTab = initialTab
                 ),
-                authErrorMessage = null
+                authErrorMessage = null,
+                authFieldErrors = emptyMap()
             )
         }
     }
 
     fun clearAuthError() {
-        _uiState.update { it.copy(authErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                authErrorMessage = null,
+                authFieldErrors = emptyMap()
+            )
+        }
+    }
+
+    fun clearAuthFieldError(field: String) {
+        _uiState.update { state ->
+            state.copy(
+                authErrorMessage = null,
+                authFieldErrors = state.authFieldErrors - field
+            )
+        }
     }
 
     fun signInWithDemoProfile(demoKey: String) {
         if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(toastMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.formatWithDetail())
+                it.copy(
+                    toastMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.defaultMessage,
+                    toastTone = ToastTone.ERROR
+                )
             }
             return
         }
@@ -1413,7 +1550,10 @@ class KarsysClientViewModel(
                 refreshProfileIntoState()
             } catch (err: Exception) {
                 _uiState.update {
-                    it.copy(authErrorMessage = formatAuthException(err))
+                    it.copy(
+                        authErrorMessage = KarsysErrorMapper.formatUserMessage(err, timeZone),
+                        authFieldErrors = emptyMap()
+                    )
                 }
             }
         }
@@ -1422,17 +1562,25 @@ class KarsysClientViewModel(
     fun submitLogin(emailOrPhone: String, password: String) {
         if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.formatWithDetail())
+                it.copy(
+                    authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.defaultMessage,
+                    authFieldErrors = emptyMap()
+                )
             }
             return
         }
-        if (emailOrPhone.isBlank() || password.isBlank()) {
+        val fieldErrors = KarsysFormValidators.validateLogin(emailOrPhone, password)
+        if (fieldErrors.isNotEmpty()) {
             _uiState.update {
-                it.copy(authErrorMessage = DomainErrorCode.MISSING_LOGIN_CREDENTIALS.formatWithDetail())
+                it.copy(
+                    authFieldErrors = fieldErrors,
+                    authErrorMessage = null
+                )
             }
             return
         }
 
+        _uiState.update { it.copy(authFieldErrors = emptyMap(), authErrorMessage = null) }
         val pendingAction = (_uiState.value.activeModal as? KarsysActiveModal.Auth)?.pendingAction
         viewModelScope.launch {
             try {
@@ -1445,22 +1593,45 @@ class KarsysClientViewModel(
                 )
                 refreshProfileIntoState()
             } catch (err: KarsysGraphQlException) {
+                val uiError = KarsysErrorMapper.map(err, timeZone, isLoginAttempt = true)
+                val mappedField = KarsysFormValidators.normalizeAuthField(
+                    backendField = uiError.field,
+                    isRegistration = false
+                )
                 _uiState.update {
-                    when (err.code) {
-                        "EMAIL_NOT_VERIFIED" -> it.copy(
-                            authErrorMessage = err.message,
+                    when {
+                        uiError.code == "EMAIL_NOT_VERIFIED" -> it.copy(
+                            authErrorMessage = uiError.message,
+                            authFieldErrors = emptyMap(),
                             authNotice = AuthNotice.VerificationPending(
                                 email = emailOrPhone.trim().lowercase().takeIf { value -> value.contains("@") }.orEmpty(),
                                 verificationSent = true
                             )
                         )
-                        "ACCOUNT_LOCKED" -> it.copy(authErrorMessage = formatAccountLocked(err.lockedUntil))
-                        else -> it.copy(authErrorMessage = formatAuthException(err))
+                        uiError.code == "ACCOUNT_LOCKED" -> it.copy(
+                            authErrorMessage = uiError.message,
+                            authFieldErrors = emptyMap()
+                        )
+                        mappedField != null && (uiError.code == "VAL-001" || uiError.code == "CONFLICT") -> it.copy(
+                            authErrorMessage = null,
+                            authFieldErrors = mapOf(mappedField to uiError.message)
+                        )
+                        else -> it.copy(
+                            authErrorMessage = uiError.message,
+                            authFieldErrors = emptyMap()
+                        )
                     }
                 }
             } catch (err: Exception) {
                 _uiState.update {
-                    it.copy(authErrorMessage = formatAuthException(err))
+                    it.copy(
+                        authErrorMessage = KarsysErrorMapper.formatUserMessage(
+                            err,
+                            timeZone,
+                            isLoginAttempt = true
+                        ),
+                        authFieldErrors = emptyMap()
+                    )
                 }
             }
         }
@@ -1479,17 +1650,30 @@ class KarsysClientViewModel(
     ) {
         if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.formatWithDetail())
+                it.copy(
+                    authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.defaultMessage,
+                    authFieldErrors = emptyMap()
+                )
             }
             return
         }
-        if (name.isBlank() || documentId.isBlank() || email.isBlank() || password.trim().length < 8) {
+        val fieldErrors = KarsysFormValidators.validateRegistration(
+            name = name,
+            documentId = documentId,
+            email = email,
+            password = password
+        )
+        if (fieldErrors.isNotEmpty()) {
             _uiState.update {
-                it.copy(authErrorMessage = DomainErrorCode.INVALID_REGISTRATION_FIELDS.formatWithDetail())
+                it.copy(
+                    authFieldErrors = fieldErrors,
+                    authErrorMessage = null
+                )
             }
             return
         }
 
+        _uiState.update { it.copy(authFieldErrors = emptyMap(), authErrorMessage = null) }
         viewModelScope.launch {
             try {
                 val outcome = repository.registerAccount(
@@ -1502,13 +1686,29 @@ class KarsysClientViewModel(
                 _uiState.update {
                     it.copy(
                         authErrorMessage = null,
+                        authFieldErrors = emptyMap(),
                         authNotice = AuthNotice.VerificationPending(outcome.email, outcome.verificationSent),
                         activeModal = KarsysActiveModal.Auth(initialTab = AuthSheetTab.LOGIN)
                     )
                 }
             } catch (err: Exception) {
+                val uiError = KarsysErrorMapper.map(err, timeZone)
+                val mappedField = KarsysFormValidators.normalizeAuthField(
+                    backendField = uiError.field,
+                    isRegistration = true
+                )
                 _uiState.update {
-                    it.copy(authErrorMessage = formatAuthException(err))
+                    if (mappedField != null && (uiError.code == "VAL-001" || uiError.code == "CONFLICT")) {
+                        it.copy(
+                            authErrorMessage = null,
+                            authFieldErrors = mapOf(mappedField to uiError.message)
+                        )
+                    } else {
+                        it.copy(
+                            authErrorMessage = uiError.message,
+                            authFieldErrors = emptyMap()
+                        )
+                    }
                 }
             }
         }
@@ -1528,6 +1728,7 @@ class KarsysClientViewModel(
                 orders = workspace.orders,
                 activeModal = KarsysActiveModal.None,
                 authErrorMessage = null,
+                authFieldErrors = emptyMap(),
                 authNotice = null
             )
         }
@@ -1540,7 +1741,8 @@ class KarsysClientViewModel(
                 _uiState.update {
                     it.copy(
                         activeModal = KarsysActiveModal.AddVehicle,
-                        toastMessage = "Hola, ${profile.name}"
+                        toastMessage = "Hola, ${profile.name}",
+                        toastTone = ToastTone.SUCCESS
                     )
                 }
             }
@@ -1591,7 +1793,10 @@ class KarsysClientViewModel(
             null -> {
                 val prefix = if (isNewAccount) "Cuenta creada" else "Sesión iniciada"
                 _uiState.update {
-                    it.copy(toastMessage = "$prefix · Hola, ${profile.name}")
+                    it.copy(
+                        toastMessage = "$prefix · Hola, ${profile.name}",
+                        toastTone = ToastTone.SUCCESS
+                    )
                 }
             }
         }
@@ -1614,7 +1819,19 @@ class KarsysClientViewModel(
 
     fun updateProfileForm(transform: (ProfileFormState) -> ProfileFormState) {
         val current = _uiState.value.profileForm ?: return
-        _uiState.update { it.copy(profileForm = transform(current)) }
+        val updated = transform(current)
+        val cleanedErrors = if (updated.fieldErrors == current.fieldErrors && current.fieldErrors.isNotEmpty()) {
+            current.fieldErrors.toMutableMap().apply {
+                if (updated.taxId != current.taxId) remove(KarsysFormValidators.FIELD_TAX_ID)
+                if (updated.name != current.name) remove(KarsysFormValidators.FIELD_NAME)
+                if (updated.contactEmail != current.contactEmail) remove(KarsysFormValidators.FIELD_EMAIL)
+                if (updated.phone != current.phone) remove(KarsysFormValidators.FIELD_PHONE)
+                if (updated.address != current.address) remove(KarsysFormValidators.FIELD_ADDRESS)
+            }
+        } else {
+            updated.fieldErrors
+        }
+        _uiState.update { it.copy(profileForm = updated.copy(fieldErrors = cleanedErrors)) }
     }
 
     fun cancelProfileEdit() {
@@ -1625,6 +1842,17 @@ class KarsysClientViewModel(
         val customer = _uiState.value.customer ?: return
         val form = _uiState.value.profileForm ?: return
         if (form.isSaving) return
+
+        val validationErrors = KarsysFormValidators.validateProfileEdit(
+            name = form.name,
+            taxId = form.taxId,
+            contactEmail = form.contactEmail,
+            phone = form.phone
+        )
+        if (validationErrors.isNotEmpty()) {
+            _uiState.update { it.copy(profileForm = form.copy(fieldErrors = validationErrors)) }
+            return
+        }
 
         val update = MyPartnerUpdate(
             taxId = form.taxId.takeIf { it != customer.documentId },
@@ -1643,18 +1871,24 @@ class KarsysClientViewModel(
             repository.updateProfile(update)
                 .onSuccess { snapshot ->
                     applyProfileSnapshot(snapshot)
-                    _uiState.update { it.copy(profileForm = null, toastMessage = "Perfil actualizado") }
+                    _uiState.update {
+                        it.copy(
+                            profileForm = null,
+                            toastMessage = "Perfil actualizado",
+                            toastTone = ToastTone.SUCCESS
+                        )
+                    }
                 }
                 .onFailure { err ->
-                    val graphQl = err as? KarsysGraphQlException
-                    val field = graphQl?.field
-                    if (graphQl != null && field != null && (graphQl.code == "VAL-001" || graphQl.code == "CONFLICT")) {
+                    val uiError = KarsysErrorMapper.map(err, timeZone)
+                    val field = KarsysFormValidators.normalizeProfileField(uiError.field) ?: uiError.field
+                    if (field != null && (uiError.code == "VAL-001" || uiError.code == "CONFLICT")) {
                         _uiState.update { state ->
                             val currentForm = state.profileForm ?: return@update state
                             state.copy(
                                 profileForm = currentForm.copy(
                                     isSaving = false,
-                                    fieldErrors = mapOf(field to graphQl.message)
+                                    fieldErrors = mapOf(field to uiError.message)
                                 )
                             )
                         }
@@ -1662,7 +1896,8 @@ class KarsysClientViewModel(
                         _uiState.update { state ->
                             state.copy(
                                 profileForm = state.profileForm?.copy(isSaving = false),
-                                toastMessage = formatAuthException(err)
+                                toastMessage = uiError.message,
+                                toastTone = ToastTone.ERROR
                             )
                         }
                     }
@@ -1673,51 +1908,138 @@ class KarsysClientViewModel(
     fun signOut() {
         viewModelScope.launch {
             repository.signOut()
-            clearCustomerState(toast = "Sesión cerrada · Modo invitado activo")
+            clearCustomerState(toast = "Sesión cerrada · Modo invitado activo", tone = ToastTone.INFO)
         }
     }
 
     fun signOutEverywhere() {
         viewModelScope.launch {
             repository.signOutEverywhere()
-                .onSuccess { clearCustomerState(toast = "Cerraste la sesión en todos tus dispositivos") }
-                .onFailure { err -> _uiState.update { it.copy(toastMessage = formatAuthException(err)) } }
+                .onSuccess {
+                    clearCustomerState(
+                        toast = "Cerraste la sesión en todos tus dispositivos",
+                        tone = ToastTone.SUCCESS
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            toastMessage = KarsysErrorMapper.formatUserMessage(err, timeZone),
+                            toastTone = ToastTone.ERROR
+                        )
+                    }
+                }
         }
     }
 
     fun resendVerificationEmail(email: String) {
-        val cleanEmail = email.trim().lowercase()
-        if (!cleanEmail.contains("@")) {
+        if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(authErrorMessage = DomainErrorCode.MISSING_LOGIN_CREDENTIALS.formatWithDetail("Ingresa el correo de tu cuenta."))
+                it.copy(
+                    authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.defaultMessage,
+                    authFieldErrors = emptyMap()
+                )
             }
             return
         }
+        val cleanEmail = email.trim().lowercase()
+        val fieldErrors = KarsysFormValidators.validateEmailRequired(cleanEmail)
+        if (fieldErrors.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    authFieldErrors = fieldErrors,
+                    authErrorMessage = null
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(authFieldErrors = emptyMap(), authErrorMessage = null) }
         viewModelScope.launch {
             repository.resendVerificationEmail(cleanEmail)
                 .onSuccess {
                     _uiState.update {
-                        it.copy(toastMessage = "Si la cuenta existe y no está confirmada, te enviamos un nuevo enlace.")
+                        it.copy(
+                            toastMessage = "Si la cuenta existe y no está confirmada, te enviamos un nuevo enlace.",
+                            toastTone = ToastTone.SUCCESS
+                        )
                     }
                 }
-                .onFailure { err -> _uiState.update { it.copy(authErrorMessage = formatAuthException(err)) } }
+                .onFailure { err ->
+                    val uiError = KarsysErrorMapper.map(err, timeZone)
+                    val mappedField = KarsysFormValidators.normalizeAuthField(
+                        backendField = uiError.field,
+                        isRegistration = true
+                    )
+                    _uiState.update {
+                        if (mappedField != null && (uiError.code == "VAL-001" || uiError.code == "CONFLICT")) {
+                            it.copy(
+                                authErrorMessage = null,
+                                authFieldErrors = mapOf(mappedField to uiError.message)
+                            )
+                        } else {
+                            it.copy(
+                                authErrorMessage = uiError.message,
+                                authFieldErrors = emptyMap()
+                            )
+                        }
+                    }
+                }
         }
     }
 
     fun requestPasswordReset(email: String) {
-        val cleanEmail = email.trim().lowercase()
-        if (cleanEmail.isBlank()) {
-            _uiState.update { it.copy(authErrorMessage = DomainErrorCode.MISSING_LOGIN_CREDENTIALS.formatWithDetail("Ingresa tu correo.")) }
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    authErrorMessage = DomainErrorCode.AUTH_OFFLINE_UNAVAILABLE.defaultMessage,
+                    authFieldErrors = emptyMap()
+                )
+            }
             return
         }
+        val cleanEmail = email.trim().lowercase()
+        val fieldErrors = KarsysFormValidators.validateEmailRequired(cleanEmail)
+        if (fieldErrors.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    authFieldErrors = fieldErrors,
+                    authErrorMessage = null
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(authFieldErrors = emptyMap(), authErrorMessage = null) }
         viewModelScope.launch {
             repository.requestPasswordReset(cleanEmail)
                 .onSuccess {
                     _uiState.update {
-                        it.copy(authErrorMessage = null, authNotice = AuthNotice.PasswordResetSent(cleanEmail))
+                        it.copy(
+                            authErrorMessage = null,
+                            authFieldErrors = emptyMap(),
+                            authNotice = AuthNotice.PasswordResetSent(cleanEmail)
+                        )
                     }
                 }
-                .onFailure { err -> _uiState.update { it.copy(authErrorMessage = formatAuthException(err)) } }
+                .onFailure { err ->
+                    val uiError = KarsysErrorMapper.map(err, timeZone)
+                    val mappedField = KarsysFormValidators.normalizeAuthField(
+                        backendField = uiError.field,
+                        isRegistration = true
+                    )
+                    _uiState.update {
+                        if (mappedField != null && (uiError.code == "VAL-001" || uiError.code == "CONFLICT")) {
+                            it.copy(
+                                authErrorMessage = null,
+                                authFieldErrors = mapOf(mappedField to uiError.message)
+                            )
+                        } else {
+                            it.copy(
+                                authErrorMessage = uiError.message,
+                                authFieldErrors = emptyMap()
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -1749,7 +2071,10 @@ class KarsysClientViewModel(
         }.format(Date(epochMillis))
     }
 
-    private fun clearCustomerState(toast: String) {
+    private fun clearCustomerState(
+        toast: String,
+        tone: ToastTone = ToastTone.INFO
+    ) {
         _uiState.update { state ->
             val nextFilter = if (state.activeVehicleFilter?.source == VehicleFilterSource.SAVED) {
                 null
@@ -1768,6 +2093,13 @@ class KarsysClientViewModel(
                     ?: KarsysActiveModal.None,
                 activeTab = KarsysBottomTab.CATALOG,
                 toastMessage = toast,
+                toastTone = tone,
+                authErrorMessage = null,
+                authFieldErrors = emptyMap(),
+                deliveryAddressError = null,
+                addVehicleVariantError = null,
+                addVehicleFieldErrors = emptyMap(),
+                serverUrlError = null,
                 permissions = PermissionSet.NONE,
                 profileUpdatedAtLabel = null,
                 profileForm = null,
@@ -1785,7 +2117,10 @@ class KarsysClientViewModel(
     fun openAssistantModal(mode: AssistantInputMode) {
         if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(toastMessage = DomainErrorCode.ASSISTANT_OFFLINE_PAUSED.formatWithDetail())
+                it.copy(
+                    toastMessage = DomainErrorCode.ASSISTANT_OFFLINE_PAUSED.formatWithDetail(),
+                    toastTone = ToastTone.ERROR
+                )
             }
             return
         }
@@ -1812,19 +2147,14 @@ class KarsysClientViewModel(
     fun submitAssistantText() {
         val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
         if (modal.mode != AssistantInputMode.TEXT) return
-        val trimmed = modal.draftText.trim()
-        val validationError = when {
-            trimmed.isEmpty() -> "Describe el repuesto que buscas."
-            modal.draftText.length > 1000 -> "Máximo 1000 caracteres."
-            else -> null
-        }
+        val validationError = KarsysFormValidators.validateAssistantText(modal.draftText)[KarsysFormValidators.FIELD_ASSISTANT_TEXT]
         if (validationError != null) {
             _uiState.update {
                 it.copy(activeModal = modal.copy(validationError = validationError))
             }
             return
         }
-        askAssistantWithText(trimmed)
+        askAssistantWithText(modal.draftText.trim())
     }
 
     /** Reenvía la consulta original junto con la respuesta a una aclaración. */
@@ -1832,18 +2162,20 @@ class KarsysClientViewModel(
         val modal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return
         if (modal.mode != AssistantInputMode.TEXT) return
         val reply = text.trim()
-        if (reply.isEmpty()) {
+        val replyError = KarsysFormValidators.validateAssistantText(reply)[KarsysFormValidators.FIELD_ASSISTANT_TEXT]
+        if (replyError != null) {
             _uiState.update {
-                it.copy(activeModal = modal.copy(validationError = "Describe el repuesto que buscas."))
+                it.copy(activeModal = modal.copy(validationError = replyError))
             }
             return
         }
         val combined = listOf(lastAssistantQueryText, reply)
             .filter { it.isNotBlank() }
             .joinToString(" ")
-        if (combined.length > 1000) {
+        val combinedError = KarsysFormValidators.validateAssistantText(combined)[KarsysFormValidators.FIELD_ASSISTANT_TEXT]
+        if (combinedError != null) {
             _uiState.update {
-                it.copy(activeModal = modal.copy(validationError = "Máximo 1000 caracteres."))
+                it.copy(activeModal = modal.copy(validationError = combinedError))
             }
             return
         }
@@ -1862,10 +2194,15 @@ class KarsysClientViewModel(
         viewModelScope.launch {
             val result = repository.confirmAssistantCandidate(queryId, candidate.partId)
             if (result.isFailure) {
+                val failure = result.exceptionOrNull()
                 _uiState.update {
                     it.copy(
-                        toastMessage = result.exceptionOrNull()?.message
-                            ?: "No se pudo confirmar el candidato."
+                        toastMessage = if (failure != null) {
+                            KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                        } else {
+                            "No se pudo confirmar el candidato. Intenta nuevamente."
+                        },
+                        toastTone = ToastTone.ERROR
                     )
                 }
                 return@launch
@@ -1969,7 +2306,10 @@ class KarsysClientViewModel(
     private fun askAssistantWithText(text: String) {
         if (_uiState.value.isOffline) {
             _uiState.update {
-                it.copy(toastMessage = DomainErrorCode.ASSISTANT_OFFLINE_PAUSED.formatWithDetail())
+                it.copy(
+                    toastMessage = DomainErrorCode.ASSISTANT_OFFLINE_PAUSED.formatWithDetail(),
+                    toastTone = ToastTone.ERROR
+                )
             }
             return
         }
@@ -1991,11 +2331,16 @@ class KarsysClientViewModel(
             val result = repository.askAssistant(text, carId, vehicleText)
             val currentModal = _uiState.value.activeModal as? KarsysActiveModal.Assistant ?: return@launch
             if (result.isFailure) {
+                val failure = result.exceptionOrNull()
                 _uiState.update {
                     it.copy(
                         activeModal = currentModal.copy(stage = AssistantStage.CAPTURING),
-                        toastMessage = result.exceptionOrNull()?.message
-                            ?: "No se pudo consultar al asistente."
+                        toastMessage = if (failure != null) {
+                            KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                        } else {
+                            "No se pudo consultar al asistente. Intenta nuevamente."
+                        },
+                        toastTone = ToastTone.ERROR
                     )
                 }
                 return@launch
@@ -2092,32 +2437,6 @@ class KarsysClientViewModel(
         }
         return backendCategories.firstOrNull { it.slug == slugPrefix }?.id
             ?: backendCategories.firstOrNull { it.slug.startsWith(slugPrefix) }?.id
-    }
-
-    private fun formatAccountLocked(lockedUntilIso: String?): String {
-        val lockedAt = lockedUntilIso?.let { raw ->
-            listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'").firstNotNullOfOrNull { pattern ->
-                runCatching {
-                    SimpleDateFormat(pattern, Locale.US).apply { this.timeZone = TimeZone.getTimeZone("UTC") }.parse(raw)
-                }.getOrNull()
-            }
-        } ?: return "Cuenta bloqueada temporalmente por intentos fallidos."
-        val localTime = SimpleDateFormat("HH:mm", Locale.US).apply { this.timeZone = this@KarsysClientViewModel.timeZone }
-            .format(lockedAt)
-        return "Cuenta bloqueada por intentos fallidos hasta las $localTime."
-    }
-
-    private fun formatAuthException(err: Throwable): String {
-        return when (err) {
-            is KarsysGraphQlException -> {
-                val code = err.code ?: "AUTH"
-                "[$code] ${err.message}"
-            }
-            is KarsysNetworkException -> {
-                DomainErrorCode.BACKEND_UNAVAILABLE.formatWithDetail(err.message)
-            }
-            else -> DomainErrorCode.BACKEND_REQUEST_FAILED.formatWithDetail(err.message)
-        }
     }
 
     companion object {
