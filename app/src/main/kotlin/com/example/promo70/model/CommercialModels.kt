@@ -24,7 +24,10 @@ data class CustomerProfile(
     val demoKey: String? = null,
     val partnerId: String? = null,
     val userNumericId: String? = null,
-    val username: String? = null
+    val username: String? = null,
+    val contactEmail: String = "",
+    val phone: String = "",
+    val address: String = ""
 )
 
 /**
@@ -56,7 +59,7 @@ enum class DeliveryMode(val displayName: String) {
  */
 @Serializable
 enum class OrderSyncStatus(val displayLabel: String) {
-    PENDING_OFFLINE("Pendiente de envío"),
+    PENDING_OFFLINE("Pendiente · se enviará cuando los pedidos en línea estén disponibles"),
     RESERVED("Unidades reservadas"),
     PENDING_CONFLICT("En revisión por cambio"),
     CANCELLED("Cancelado")

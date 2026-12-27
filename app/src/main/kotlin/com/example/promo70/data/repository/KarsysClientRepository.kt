@@ -5,28 +5,50 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.promo70.BuildConfig
-import com.example.promo70.data.remote.BcvRateContext
 import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysGraphQlException
 import com.example.promo70.data.remote.KarsysNetworkException
 import com.example.promo70.data.remote.KarsysRemoteDataSource
-import com.example.promo70.data.remote.ProductCategoryDto
-import com.example.promo70.data.remote.RemoteSessionBundle
-import com.example.promo70.data.remote.RemoteVehicleSearchOutcome
-import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.data.remote.catalog.FeatureUnavailableException
+import com.example.promo70.data.remote.catalog.KarsysCatalogApi
+import com.example.promo70.data.remote.catalog.ProductPriceDto
+import com.example.promo70.data.remote.catalog.PublicCatalogSource
+import com.example.promo70.data.remote.catalog.PublicCategoryDto
+import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
+import com.example.promo70.data.remote.catalog.VehicleOptionDto
+import com.example.promo70.data.remote.catalog.VehicleSearchRequest
+import com.example.promo70.data.remote.catalog.toPartItem
+import com.example.promo70.data.remote.assistant.KarsysAssistantApi
+import com.example.promo70.data.remote.assistant.toResponse
+import com.example.promo70.data.remote.auth.AuthPayloadDto
+import com.example.promo70.data.remote.auth.KarsysAuthApi
+import com.example.promo70.data.remote.auth.MeDto
+import com.example.promo70.data.remote.profile.KarsysProfileApi
+import com.example.promo70.data.remote.profile.MyPartnerDto
+import com.example.promo70.data.remote.profile.MyPartnerUpdate
+import com.example.promo70.data.remote.quotes.KarsysQuotesApi
+import com.example.promo70.data.remote.quotes.QuoteLineRequest
+import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
+import com.example.promo70.model.Quote
+import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.AuthSession
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.PendingPartnerDetails
+import com.example.promo70.model.ProfileSnapshot
+import com.example.promo70.model.RateSnapshot
+import com.example.promo70.model.RegistrationOutcome
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
 import com.example.promo70.model.VehicleModelSpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -43,11 +65,22 @@ data class PersistedCustomerWorkspace(
     val orders: List<SalesOrder> = emptyList()
 )
 
+/**
+ * Copia local del perfil y los permisos, con la fecha de la última carga remota.
+ */
+@Serializable
+internal data class CachedProfile(
+    val profile: CustomerProfile,
+    val permissions: PermissionSet,
+    val updatedAtEpochMillis: Long
+)
+
 data class BackendBootstrapData(
     val parts: List<PartItem>,
-    val vehicleSpecs: List<VehicleModelSpec>,
-    val categories: List<ProductCategoryDto>,
-    val bcvRate: BcvRateContext?
+    val categories: List<PublicCategoryDto>,
+    val vehicleBrands: List<VehicleOptionDto>,
+    val rate: RateSnapshot?,
+    val catalogAvailable: Boolean
 )
 
 /**
@@ -56,39 +89,33 @@ data class BackendBootstrapData(
 interface KarsysClientRepository {
     val sessionFlow: Flow<AuthSession>
 
+    /** Emite cuando el backend rechazó el refresh token y la sesión se cerró. */
+    val sessionExpired: Flow<Unit>
+
     fun getPartsCatalog(): List<PartItem>
     fun getVehicleCatalog(): List<VehicleModelSpec>
     fun queryAssistant(mode: AssistantInputMode): AssistantQueryResponse
+
+    /** Pregunta al asistente. Si el refresco de sesión falla, consulta como visitante. */
+    suspend fun askAssistant(
+        text: String,
+        carId: String?,
+        vehicleText: String?
+    ): Result<AssistantQueryResponse>
+
+    /** Confirma el candidato elegido. Mismo manejo de token opcional que [askAssistant]. */
+    suspend fun confirmAssistantCandidate(queryId: String, productPublicId: String): Result<Unit>
 
     suspend fun getServerBaseUrl(): String
     suspend fun setServerBaseUrl(url: String): String
     suspend fun checkServerReadiness(): Boolean
     suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData>
+    suspend fun cachedRate(): RateSnapshot?
+    suspend fun fetchVehicleModels(brandId: String): Result<List<VehicleOptionDto>>
+    suspend fun fetchVehicleYears(modelId: String): Result<List<Int>>
+    suspend fun fetchProductPrice(productPublicId: String, quantity: Int): Result<ProductPriceDto>
     suspend fun searchRemoteByCode(code: String): Result<List<PartItem>>
-    suspend fun searchRemoteCatalog(query: String): Result<List<PartItem>>
-    suspend fun searchRemoteByVehicle(
-        brandId: String,
-        modelId: String,
-        year: Int,
-        carId: String? = null,
-        categoryId: String? = null,
-        determinantValue: String? = null
-    ): Result<RemoteVehicleSearchOutcome>
-
-    suspend fun createRemoteVehicle(
-        profile: CustomerProfile,
-        vehicle: SavedVehicle
-    ): Result<SavedVehicle>
-
-    suspend fun deleteRemoteVehicle(vehicle: SavedVehicle): Result<Unit>
-
-    suspend fun syncOrderToBackend(
-        profile: CustomerProfile,
-        order: SalesOrder,
-        productBackendIds: Map<String, String>
-    ): Result<SalesOrder>
-
-    suspend fun cancelRemoteOrder(order: SalesOrder, reason: String): Result<Unit>
+    suspend fun searchRemoteByVehicle(request: VehicleSearchRequest): Result<RemoteVehicleSearchOutcome>
 
     suspend fun signInDemoAccount(demoKey: String): Pair<CustomerProfile, PersistedCustomerWorkspace>
     suspend fun signInWithCredentials(
@@ -96,18 +123,51 @@ interface KarsysClientRepository {
         password: String = ""
     ): Pair<CustomerProfile, PersistedCustomerWorkspace>
 
+    /**
+     * Crea la cuenta pendiente de confirmar el correo. No abre sesión: el usuario confirma el
+     * enlace del correo (en la web) y luego inicia sesión.
+     */
     suspend fun registerAccount(
         name: String,
         documentId: String,
-        emailOrPhone: String,
-        accountType: AccountType,
-        password: String = "",
+        email: String,
+        password: String,
         username: String = ""
-    ): Pair<CustomerProfile, PersistedCustomerWorkspace>
+    ): RegistrationOutcome
+
+    suspend fun resendVerificationEmail(email: String): Result<Unit>
+    suspend fun requestPasswordReset(email: String): Result<Unit>
 
     suspend fun restoreAuthenticatedWorkspace(session: AuthSession): Pair<CustomerProfile, PersistedCustomerWorkspace>?
     suspend fun persistWorkspace(userId: String, workspace: PersistedCustomerWorkspace)
+
+    /** Cierra la sesión en este dispositivo; la sesión local se limpia aunque falle la red. */
     suspend fun signOut()
+
+    /** Cierra todas las sesiones del usuario en todos sus dispositivos. */
+    suspend fun signOutEverywhere(): Result<Unit>
+
+    /**
+     * Carga `me`, `myPartner` y `myPermissions`. Sin conexión devuelve la caché con
+     * [ProfileSnapshot.fromCache] o el error si no hay copia local.
+     */
+    suspend fun loadProfile(): Result<ProfileSnapshot>
+
+    /** Actualiza la ficha de partner y vuelve a cargar el perfil. */
+    suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot>
+
+    /** Pide una cotización. El [publicId] lo genera quien llama y se reutiliza en cada reintento. */
+    suspend fun requestQuote(publicId: String, lines: List<QuoteLineRequest>): Result<Quote>
+
+    /** Lista las cotizaciones del cliente. Sin red devuelve la caché con [QuotesSnapshot.fromCache]. */
+    suspend fun loadMyQuotes(): Result<QuotesSnapshot>
+
+    suspend fun loadQuote(publicId: String): Result<Quote>
+
+    suspend fun convertQuote(publicId: String): Result<Quote>
+
+    /** Recotiza a precios de hoy. Genera un `newPublicId` UUIDv7 nuevo. */
+    suspend fun requote(publicId: String): Result<Quote>
 }
 
 /**
@@ -129,12 +189,14 @@ class InMemorySessionRepository(
     override suspend fun updateTokens(
         accessToken: String,
         refreshToken: String?,
-        expiresAtEpochMillis: Long?
+        expiresAtEpochMillis: Long?,
+        refreshExpiresAtEpochMillis: Long?
     ) {
         state.value = state.value.copy(
             accessToken = accessToken,
             refreshToken = refreshToken ?: state.value.refreshToken,
-            expiresAtEpochMillis = expiresAtEpochMillis ?: state.value.expiresAtEpochMillis
+            expiresAtEpochMillis = expiresAtEpochMillis ?: state.value.expiresAtEpochMillis,
+            refreshExpiresAtEpochMillis = refreshExpiresAtEpochMillis ?: state.value.refreshExpiresAtEpochMillis
         )
     }
 
@@ -145,14 +207,25 @@ class InMemorySessionRepository(
 
 /**
  * Implementación de [KarsysClientRepository] que integra:
- * - [KarsysRemoteDataSource] para comunicarse por GraphQL/HTTP con el backend NestJS + Prisma
- * - [SessionRepository] (Jetpack DataStore cifrado con Android Keystore para tokens JWT)
- * - [Preferences] DataStore opcional para persistir catálogo cacheado, vehículos y cola offline.
+ * - [KarsysAuthApi] y [SessionTokenProvider] para la sesión remota con refresh tokens rotativos.
+ * - [KarsysRemoteDataSource] para el catálogo y los vehículos del backend NestJS + GraphQL.
+ * - [SessionRepository] (Jetpack DataStore cifrado con Android Keystore para los tokens).
+ * - [Preferences] DataStore opcional para el workspace local (vehículos, recompra y pedidos).
+ *
+ * Los pedidos se guardan solo en el dispositivo hasta que existan los pedidos en línea (GC-05).
  */
 class DefaultKarsysClientRepository(
     private val sessionRepository: SessionRepository = InMemorySessionRepository(),
     private val preferencesDataStore: DataStore<Preferences>? = null,
-    private val remoteDataSource: KarsysRemoteDataSource? = null
+    private val remoteDataSource: KarsysRemoteDataSource? = null,
+    private val authApi: KarsysAuthApi? = null,
+    tokenProvider: SessionTokenProvider? = null,
+    private val profileApi: KarsysProfileApi? = null,
+    private val catalogApi: KarsysCatalogApi? = null,
+    private val publicCatalogSource: PublicCatalogSource? = null,
+    private val quotesApi: KarsysQuotesApi? = null,
+    private val assistantApi: KarsysAssistantApi? = null,
+    private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
     private val json = Json {
@@ -160,11 +233,20 @@ class DefaultKarsysClientRepository(
         encodeDefaults = true
     }
 
+    private val tokenProvider: SessionTokenProvider? = tokenProvider
+        ?: authApi?.let { api -> SessionTokenProvider(sessionRepository, api, ::getServerBaseUrl, nowMillis) }
+
     private val inMemoryWorkspaces = mutableMapOf<String, PersistedCustomerWorkspace>()
+    private val inMemoryPendingPartners = mutableMapOf<String, PendingPartnerDetails>()
+    private val inMemoryProfiles = mutableMapOf<String, CachedProfile>()
+    private val inMemoryQuotes = mutableMapOf<String, QuotesSnapshot>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
-    private var cachedBcvRate: BcvRateContext? = null
+    private var cachedRateSnapshot: RateSnapshot? = null
+    private var lastAssistantAskUsedSession: Boolean = false
 
     override val sessionFlow: Flow<AuthSession> = sessionRepository.sessionFlow
+
+    override val sessionExpired: Flow<Unit> = this.tokenProvider?.sessionExpired ?: emptyFlow()
 
     override fun getPartsCatalog(): List<PartItem> = KarsysSyntheticCatalog.partsCatalog
 
@@ -174,6 +256,64 @@ class DefaultKarsysClientRepository(
         return when (mode) {
             AssistantInputMode.VOICE -> KarsysSyntheticCatalog.buildVoiceAssistantResponse()
             AssistantInputMode.PHOTO -> KarsysSyntheticCatalog.buildPhotoAssistantResponse()
+            AssistantInputMode.TEXT -> error("El asistente de texto usa askAssistant.")
+        }
+    }
+
+    override suspend fun askAssistant(
+        text: String,
+        carId: String?,
+        vehicleText: String?
+    ): Result<AssistantQueryResponse> {
+        val api = assistantApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return try {
+            val token = assistantAccessToken()
+            lastAssistantAskUsedSession = !token.isNullOrBlank()
+            val answer = api.ask(
+                baseUrl = getServerBaseUrl(),
+                text = text,
+                carId = carId,
+                vehicleText = vehicleText,
+                accessToken = token
+            )
+            Result.success(answer.toResponse(AssistantInputMode.TEXT))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun confirmAssistantCandidate(
+        queryId: String,
+        productPublicId: String
+    ): Result<Unit> {
+        val api = assistantApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return try {
+            val token = assistantAccessToken()
+            if (lastAssistantAskUsedSession && token.isNullOrBlank()) {
+                return Result.failure(
+                    KarsysGraphQlException("Inicia sesión de nuevo para confirmar la pieza.")
+                )
+            }
+            api.confirm(
+                baseUrl = getServerBaseUrl(),
+                queryId = queryId,
+                productPublicId = productPublicId,
+                accessToken = token
+            )
+            Result.success(Unit)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    /** Token vigente, o null si no hay sesión o el refresco falló. */
+    private suspend fun assistantAccessToken(): String? {
+        return try {
+            tokenProvider?.currentAccessToken()
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -202,149 +342,106 @@ class DefaultKarsysClientRepository(
     }
 
     override suspend fun fetchRemoteBootstrap(): Result<BackendBootstrapData> {
-        val remote = remoteDataSource
+        val catalog = catalogApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
 
         return runCatching {
-            val rateContext = runCatching { remote.fetchActiveBcvRate(baseUrl, token) }.getOrNull()
-            if (rateContext != null) {
-                cachedBcvRate = rateContext
+            val current = catalog.currentRate(baseUrl)
+            val rate = current?.let {
+                RateSnapshot(
+                    rateValue = it.rateValue,
+                    effectiveDate = it.effectiveDate,
+                    fetchedAtEpochMillis = nowMillis(),
+                    fromCache = false
+                ).also { snapshot -> writeCachedRate(snapshot) }
             }
-            val categories = runCatching { remote.fetchProductCategories(baseUrl, token) }.getOrDefault(emptyList())
-            val vehicleSpecs = remote.fetchVehicleSpecs(baseUrl, token)
-            val parts = remote.fetchCatalogProducts(baseUrl, take = 150, accessToken = token)
+            val brands = catalog.vehicleBrands(baseUrl)
+            val catalogLoad = loadPublicCatalog(baseUrl)
             BackendBootstrapData(
-                parts = parts,
-                vehicleSpecs = vehicleSpecs,
-                categories = categories,
-                bcvRate = rateContext ?: cachedBcvRate
+                parts = catalogLoad.parts,
+                categories = catalogLoad.categories,
+                vehicleBrands = brands,
+                rate = rate,
+                catalogAvailable = catalogLoad.available
             )
         }
+    }
+
+    override suspend fun cachedRate(): RateSnapshot? {
+        cachedRateSnapshot?.let { return it.copy(fromCache = true) }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[RATE_CACHE_KEY] ?: return null
+        return runCatching {
+            json.decodeFromString(RateSnapshot.serializer(), raw).copy(fromCache = true)
+        }.getOrNull()?.also { cachedRateSnapshot = it }
+    }
+
+    override suspend fun fetchVehicleModels(brandId: String): Result<List<VehicleOptionDto>> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { catalog.vehicleModels(getServerBaseUrl(), brandId) }
+    }
+
+    override suspend fun fetchVehicleYears(modelId: String): Result<List<Int>> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { catalog.vehicleYears(getServerBaseUrl(), modelId) }
+    }
+
+    override suspend fun fetchProductPrice(
+        productPublicId: String,
+        quantity: Int
+    ): Result<ProductPriceDto> {
+        val catalog = catalogApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val baseUrl = getServerBaseUrl()
+        val token = runCatching { tokenProvider?.currentAccessToken() }.getOrNull()
+        return runCatching { catalog.productPrice(baseUrl, productPublicId, quantity, token) }
     }
 
     override suspend fun searchRemoteByCode(code: String): Result<List<PartItem>> {
-        val remote = remoteDataSource
+        val catalog = catalogApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
         val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-        return runCatching { remote.searchByCode(baseUrl, code, token) }
-    }
-
-    override suspend fun searchRemoteCatalog(query: String): Result<List<PartItem>> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-        return runCatching { remote.fetchCatalogProducts(baseUrl, search = query, take = 100, accessToken = token) }
+        return runCatching {
+            catalog.searchByCode(baseUrl, code).items.map { it.toPartItem() }
+        }
     }
 
     override suspend fun searchRemoteByVehicle(
-        brandId: String,
-        modelId: String,
-        year: Int,
-        carId: String?,
-        categoryId: String?,
-        determinantValue: String?
+        request: VehicleSearchRequest
     ): Result<RemoteVehicleSearchOutcome> {
-        val remote = remoteDataSource
+        val catalog = catalogApi
             ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-        return runCatching {
-            remote.searchByVehicle(
-                baseUrl = baseUrl,
-                brandId = brandId,
-                modelId = modelId,
-                year = year,
-                carId = carId,
-                categoryId = categoryId,
-                determinantValue = determinantValue,
-                accessToken = token
-            )
+        return runCatching { catalog.searchByVehicle(getServerBaseUrl(), request) }
+    }
+
+    private data class PublicCatalogLoad(
+        val parts: List<PartItem>,
+        val categories: List<PublicCategoryDto>,
+        val available: Boolean
+    )
+
+    private suspend fun loadPublicCatalog(baseUrl: String): PublicCatalogLoad {
+        val source = publicCatalogSource ?: return PublicCatalogLoad(emptyList(), emptyList(), false)
+        return try {
+            val categories = source.categories(baseUrl)
+            val parts = source.products(baseUrl, take = 150).map { it.toPartItem() }
+            PublicCatalogLoad(parts, categories, true)
+        } catch (_: FeatureUnavailableException) {
+            PublicCatalogLoad(emptyList(), emptyList(), false)
+        } catch (_: KarsysGraphQlException) {
+            PublicCatalogLoad(emptyList(), emptyList(), false)
         }
     }
 
-    override suspend fun createRemoteVehicle(
-        profile: CustomerProfile,
-        vehicle: SavedVehicle
-    ): Result<SavedVehicle> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val carId = vehicle.carId
-            ?: return Result.failure(IllegalStateException("Vehículo sin carId de backend."))
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-
-        return runCatching {
-            val partnerId = ensurePartnerId(remote, baseUrl, token, profile)
-                ?: throw IllegalStateException("No se pudo vincular el perfil de cliente.")
-            remote.createClientCar(
-                baseUrl = baseUrl,
-                partnerId = partnerId,
-                carId = carId,
-                publicId = vehicle.publicId,
-                alias = vehicle.alias,
-                plate = vehicle.plate,
-                accessToken = token
-            )
+    private suspend fun writeCachedRate(snapshot: RateSnapshot) {
+        cachedRateSnapshot = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[RATE_CACHE_KEY] = json.encodeToString(RateSnapshot.serializer(), snapshot)
         }
-    }
-
-    override suspend fun deleteRemoteVehicle(vehicle: SavedVehicle): Result<Unit> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val backendId = vehicle.backendId ?: return Result.success(Unit)
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-        return runCatching {
-            remote.deactivateClientCar(baseUrl, backendId, token)
-        }
-    }
-
-    override suspend fun syncOrderToBackend(
-        profile: CustomerProfile,
-        order: SalesOrder,
-        productBackendIds: Map<String, String>
-    ): Result<SalesOrder> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-
-        return runCatching {
-            val partnerId = ensurePartnerId(remote, baseUrl, token, profile)
-                ?: throw IllegalStateException("El perfil no tiene cliente vinculado (partnerId).")
-            val rateCtx = cachedBcvRate ?: remote.fetchActiveBcvRate(baseUrl, token)?.also {
-                cachedBcvRate = it
-            } ?: BcvRateContext(
-                rateId = "1",
-                rateValue = order.rateSnapshot.ifBlank { BimonetaryCalculator.RATE_BCV_BASE },
-                usdCurrencyId = "1",
-                vesCurrencyId = "2",
-                effectiveDate = ""
-            )
-            remote.createSaleIdempotent(
-                baseUrl = baseUrl,
-                order = order,
-                partnerId = partnerId,
-                rateContext = rateCtx,
-                productBackendIdsByPartId = productBackendIds,
-                accessToken = token
-            )
-        }
-    }
-
-    override suspend fun cancelRemoteOrder(order: SalesOrder, reason: String): Result<Unit> {
-        val remote = remoteDataSource
-            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
-        val backendId = order.backendId ?: return Result.success(Unit)
-        val baseUrl = getServerBaseUrl()
-        val token = currentAccessTokenOrNull()
-        return runCatching {
-            remote.cancelSale(baseUrl, backendId, reason, token)
-        }.map { }
     }
 
     override suspend fun signInDemoAccount(
@@ -356,40 +453,17 @@ class DefaultKarsysClientRepository(
             KarsysSyntheticCatalog.particularSeed
         }
 
-        val remote = remoteDataSource
-        if (remote != null) {
-            val baseUrl = getServerBaseUrl()
-            val demoEmail = seed.profile.email.lowercase()
-            val demoPass = BuildConfig.DEMO_ACCOUNT_PASSWORD
-            val demoUsername = if (demoKey == "taller") "taller.carlos" else "maria.gomez"
-
-            val bundle = try {
-                remote.login(baseUrl, demoEmail, demoPass)
-            } catch (authErr: KarsysGraphQlException) {
-                if (authErr.code == "UNAUTHENTICATED") {
-                    remote.register(
-                        baseUrl = baseUrl,
-                        username = demoUsername,
-                        email = demoEmail,
-                        fullName = seed.profile.name,
-                        password = demoPass,
-                        taxId = seed.profile.documentId,
-                        accountType = seed.profile.accountType
-                    )
-                } else {
-                    throw authErr
-                }
-            } catch (_: KarsysNetworkException) {
-                // Sin conexión al backend: mantener fallback local para modo demo
-                null
-            }
-
-            if (bundle != null) {
-                val profile = bundleToProfile(bundle, demoKey = demoKey)
-                val remoteWorkspace = loadRemoteWorkspace(remote, baseUrl, bundle.accessToken, profile)
-                val workspace = mergeLocalPendingOrders(profile.publicId, remoteWorkspace)
+        val auth = authApi
+        if (auth != null) {
+            val payload = runCatching {
+                auth.login(getServerBaseUrl(), seed.profile.email.lowercase(), BuildConfig.DEMO_ACCOUNT_PASSWORD)
+            }.getOrNull()
+            if (payload != null) {
+                var profile = payloadToProfile(payload, demoKey = demoKey)
+                saveRemoteSession(profile, payload)
+                profile = profileFromBackend() ?: profile
+                val workspace = loadRemoteWorkspace(profile)
                 persistWorkspace(profile.publicId, workspace)
-                saveRemoteEncryptedSession(profile, bundle)
                 return profile to workspace
             }
         }
@@ -401,7 +475,7 @@ class DefaultKarsysClientRepository(
             orders = seed.orders
         )
         persistWorkspace(seed.profile.publicId, workspace)
-        saveEncryptedSession(seed.profile)
+        saveLocalSession(seed.profile)
         return seed.profile to workspace
     }
 
@@ -409,15 +483,14 @@ class DefaultKarsysClientRepository(
         emailOrPhone: String,
         password: String
     ): Pair<CustomerProfile, PersistedCustomerWorkspace> {
-        val remote = remoteDataSource
-        if (remote != null) {
-            val baseUrl = getServerBaseUrl()
-            val bundle = remote.login(baseUrl, emailOrPhone, password)
-            val profile = bundleToProfile(bundle)
-            val remoteWorkspace = loadRemoteWorkspace(remote, baseUrl, bundle.accessToken, profile)
-            val workspace = mergeLocalPendingOrders(profile.publicId, remoteWorkspace)
+        val auth = authApi
+        if (auth != null) {
+            val payload = auth.login(getServerBaseUrl(), emailOrPhone, password)
+            var profile = payloadToProfile(payload)
+            saveRemoteSession(profile, payload)
+            profile = profileFromBackend() ?: profile
+            val workspace = loadRemoteWorkspace(profile)
             persistWorkspace(profile.publicId, workspace)
-            saveRemoteEncryptedSession(profile, bundle)
             return profile to workspace
         }
 
@@ -445,69 +518,62 @@ class DefaultKarsysClientRepository(
             orders = emptyList()
         )
         persistWorkspace(userId, workspace)
-        saveEncryptedSession(profile)
+        saveLocalSession(profile)
         return profile to workspace
     }
 
     override suspend fun registerAccount(
         name: String,
         documentId: String,
-        emailOrPhone: String,
-        accountType: AccountType,
+        email: String,
         password: String,
         username: String
-    ): Pair<CustomerProfile, PersistedCustomerWorkspace> {
-        val remote = remoteDataSource
-        if (remote != null) {
-            val baseUrl = getServerBaseUrl()
-            val derivedUsername = deriveValidUsername(username, emailOrPhone, name)
-            val bundle = remote.register(
-                baseUrl = baseUrl,
-                username = derivedUsername,
-                email = emailOrPhone.trim(),
-                fullName = name.trim(),
-                password = password,
-                taxId = documentId.trim().uppercase(),
-                accountType = accountType
-            )
-            val profile = bundleToProfile(bundle).copy(
-                accountType = accountType,
-                documentId = documentId.trim().uppercase()
-            )
-            val workspace = PersistedCustomerWorkspace()
-            persistWorkspace(profile.publicId, workspace)
-            saveRemoteEncryptedSession(profile, bundle)
-            return profile to workspace
-        }
+    ): RegistrationOutcome {
+        val cleanEmail = email.trim().lowercase()
+        val auth = authApi ?: return RegistrationOutcome(email = cleanEmail, verificationSent = false)
 
-        val publicId = UuidV7Generator.generate()
-        val profile = CustomerProfile(
-            publicId = publicId,
-            name = name.trim(),
-            accountType = accountType,
-            documentId = documentId.trim().uppercase(),
-            email = emailOrPhone.trim()
+        val result = auth.register(
+            baseUrl = getServerBaseUrl(),
+            username = deriveValidUsername(username, cleanEmail, name),
+            email = cleanEmail,
+            fullName = name.trim(),
+            password = password
         )
-        val workspace = PersistedCustomerWorkspace()
-        persistWorkspace(publicId, workspace)
-        saveEncryptedSession(profile)
-        return profile to workspace
+        val taxId = documentId.trim().uppercase()
+        if (taxId.isNotBlank()) {
+            savePendingPartnerDetails(PendingPartnerDetails(email = cleanEmail, taxId = taxId))
+        }
+        return RegistrationOutcome(email = result.user.email, verificationSent = result.verificationSent)
+    }
+
+    override suspend fun resendVerificationEmail(email: String): Result<Unit> {
+        val auth = authApi ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { auth.resendVerificationEmail(getServerBaseUrl(), email) }.map { }
+    }
+
+    override suspend fun requestPasswordReset(email: String): Result<Unit> {
+        val auth = authApi ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        return runCatching { auth.requestPasswordReset(getServerBaseUrl(), email) }.map { }
     }
 
     override suspend fun restoreAuthenticatedWorkspace(
         session: AuthSession
     ): Pair<CustomerProfile, PersistedCustomerWorkspace>? {
         if (!session.isAuthenticated || session.userId.isNullOrBlank()) return null
+        if (tokenProvider?.isSessionUnrecoverable() == true) {
+            sessionRepository.clearSession()
+            return null
+        }
 
         val accountType = session.accountType?.let { raw ->
             AccountType.entries.firstOrNull { it.name == raw }
         } ?: AccountType.PARTICULAR
 
-        val profile = CustomerProfile(
+        var profile = CustomerProfile(
             publicId = session.userId,
             name = session.customerName ?: "Cliente Karsys",
             accountType = accountType,
-            documentId = session.documentId ?: "V-00000000",
+            documentId = session.documentId.orEmpty(),
             email = session.email ?: "",
             demoKey = session.demoProfileKey,
             partnerId = session.partnerId,
@@ -515,17 +581,16 @@ class DefaultKarsysClientRepository(
             username = session.username
         )
 
-        val remote = remoteDataSource
-        if (remote != null && !session.accessToken.isNullOrBlank() && !session.accessToken.startsWith("karsys_jwt_")) {
-            val baseUrl = getServerBaseUrl()
-            val refreshed = runCatching {
-                loadRemoteWorkspace(remote, baseUrl, session.accessToken, profile)
-            }.getOrNull()
-            if (refreshed != null) {
-                val merged = mergeLocalPendingOrders(profile.publicId, refreshed)
-                persistWorkspace(profile.publicId, merged)
-                return profile to merged
-            }
+        val tokens = tokenProvider
+        if (session.hasRemoteTokens && tokens != null) {
+            val token = runCatching { tokens.currentAccessToken() }.getOrNull()
+            if (token == null) return null
+        }
+
+        if (session.hasRemoteTokens && profileApi != null) {
+            profile = profileFromBackend() ?: profile
+            val current = sessionRepository.sessionFlow.first()
+            if (!current.isAuthenticated || current.userId != session.userId) return null
         }
 
         val stored = readWorkspace(profile.publicId)
@@ -556,80 +621,330 @@ class DefaultKarsysClientRepository(
     }
 
     override suspend fun signOut() {
-        sessionRepository.clearSession()
+        val session = sessionRepository.sessionFlow.first()
+        val auth = authApi
+        try {
+            if (auth != null && session.hasRemoteTokens) {
+                runCatching {
+                    withSession { token ->
+                        val refreshToken = sessionRepository.sessionFlow.first().refreshToken
+                        if (token != null && refreshToken != null) {
+                            auth.logout(getServerBaseUrl(), token, refreshToken)
+                        }
+                    }
+                }
+            }
+        } finally {
+            sessionRepository.clearSession()
+        }
     }
 
-    private suspend fun loadRemoteWorkspace(
-        remote: KarsysRemoteDataSource,
-        baseUrl: String,
-        accessToken: String,
-        profile: CustomerProfile
-    ): PersistedCustomerWorkspace {
-        val partnerId = ensurePartnerId(remote, baseUrl, accessToken, profile)
-            ?: return PersistedCustomerWorkspace()
-        val vehicles = runCatching {
-            remote.fetchClientCars(baseUrl, partnerId, accessToken)
-        }.getOrDefault(emptyList())
-        val orders = runCatching {
-            remote.fetchSales(baseUrl, partnerId, accessToken)
-        }.getOrDefault(emptyList())
-        val repeatHistory = orders.filter { it.lines.isNotEmpty() }.take(10).map { order ->
-            RepeatPurchaseRecord(
-                id = "rep-${order.publicId.takeLast(8)}",
-                dateLabel = order.createdAtLabel,
-                vehicleLabel = order.vehicleReference,
-                items = order.lines
-            )
+    override suspend fun signOutEverywhere(): Result<Unit> {
+        val auth = authApi ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val result = runCatching {
+            withSession { token ->
+                auth.logoutAll(getServerBaseUrl(), token ?: error("Sin sesión remota."))
+            }
         }
-        return PersistedCustomerWorkspace(
-            vehicles = vehicles,
-            repeatHistory = repeatHistory,
-            orders = orders
+        if (result.isSuccess) {
+            sessionRepository.clearSession()
+        }
+        return result.map { }
+    }
+
+    override suspend fun loadProfile(): Result<ProfileSnapshot> {
+        val api = profileApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        if (!session.isAuthenticated || userId.isNullOrBlank() || !session.hasRemoteTokens) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+
+        return try {
+            val snapshot = withSession { token ->
+                val accessToken = token ?: error("Sin sesión remota.")
+                fetchAndCacheProfile(api, accessToken, userId, session.demoProfileKey)
+            }
+            Result.success(snapshot)
+        } catch (network: KarsysNetworkException) {
+            val cached = readCachedProfile(userId)
+            if (cached != null) {
+                Result.success(
+                    ProfileSnapshot(
+                        profile = cached.profile,
+                        permissions = cached.permissions,
+                        updatedAtEpochMillis = cached.updatedAtEpochMillis,
+                        fromCache = true
+                    )
+                )
+            } else {
+                Result.failure(network)
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun updateProfile(update: MyPartnerUpdate): Result<ProfileSnapshot> {
+        val api = profileApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        if (!session.isAuthenticated || userId.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val updated = withSession { token ->
+                api.updateMyPartner(getServerBaseUrl(), token ?: error("Sin sesión remota."), update)
+            }
+            val reloaded = loadProfile()
+            val snapshot = reloaded.getOrNull()
+            if (snapshot != null && !snapshot.fromCache) {
+                reloaded
+            } else {
+                Result.success(snapshotAfterPartnerWrite(userId, updated, session.demoProfileKey, snapshot))
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun requestQuote(publicId: String, lines: List<QuoteLineRequest>): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.requestQuote(getServerBaseUrl(), token, publicId, lines)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun loadMyQuotes(): Result<QuotesSnapshot> {
+        val api = quotesApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val quotes = withSession { token ->
+                api.myQuotes(getServerBaseUrl(), token ?: error("Sin sesión remota."))
+            }
+            val snapshot = QuotesSnapshot(quotes, nowMillis(), fromCache = false)
+            writeCachedQuotes(userId, snapshot)
+            Result.success(snapshot)
+        } catch (error: KarsysNetworkException) {
+            val cached = readCachedQuotes(userId)
+            if (cached != null) Result.success(cached.copy(fromCache = true))
+            else Result.failure(error)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadQuote(publicId: String): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.quote(getServerBaseUrl(), token, publicId)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun convertQuote(publicId: String): Result<Quote> {
+        return runQuoteCall { api, token ->
+            api.convert(getServerBaseUrl(), token, publicId)
+        }.onSuccess { upsertCachedQuote(it) }
+    }
+
+    override suspend fun requote(publicId: String): Result<Quote> {
+        val newPublicId = UuidV7Generator.generate()
+        return runQuoteCall { api, token ->
+            api.requote(getServerBaseUrl(), token, publicId, newPublicId)
+        }.onSuccess { upsertCachedQuote(it, prepend = true) }
+    }
+
+    private suspend fun runQuoteCall(
+        block: suspend (KarsysQuotesApi, String) -> Quote
+    ): Result<Quote> {
+        val api = quotesApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        if (currentUserId() == null) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val quote = withSession { token ->
+                block(api, token ?: error("Sin sesión remota."))
+            }
+            Result.success(quote)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun currentUserId(): String? {
+        val session = sessionRepository.sessionFlow.first()
+        val userId = session.userId
+        return if (session.hasRemoteTokens && !userId.isNullOrBlank()) userId else null
+    }
+
+    private suspend fun upsertCachedQuote(quote: Quote, prepend: Boolean = false) {
+        val userId = currentUserId() ?: return
+        val current = readCachedQuotes(userId)
+        val existing = current?.quotes.orEmpty().filterNot { it.publicId == quote.publicId }
+        val quotes = if (prepend || current?.quotes?.none { it.publicId == quote.publicId } == true) {
+            listOf(quote) + existing
+        } else {
+            current?.quotes.orEmpty().map { if (it.publicId == quote.publicId) quote else it }
+        }
+        writeCachedQuotes(
+            userId,
+            QuotesSnapshot(
+                quotes = quotes,
+                updatedAtEpochMillis = current?.updatedAtEpochMillis ?: nowMillis(),
+                fromCache = false
+            )
         )
     }
 
-    private suspend fun ensurePartnerId(
-        remote: KarsysRemoteDataSource,
-        baseUrl: String,
-        accessToken: String?,
-        profile: CustomerProfile
-    ): String? {
-        if (!profile.partnerId.isNullOrBlank()) return profile.partnerId
-        val partner = remote.ensurePartnerForAuthenticatedUser(
-            baseUrl = baseUrl,
-            accessToken = accessToken.orEmpty(),
-            userPublicId = profile.publicId,
-            userNumericId = profile.userNumericId,
-            name = profile.name,
-            taxId = profile.documentId,
-            email = profile.email,
-            accountType = profile.accountType
-        ) ?: return null
-
-        val currentSession = sessionRepository.sessionFlow.first()
-        if (currentSession.isAuthenticated && currentSession.partnerId != partner.id) {
-            sessionRepository.saveSession(
-                currentSession.copy(
-                    partnerId = partner.id,
-                    documentId = partner.taxId
-                )
-            )
+    private suspend fun readCachedQuotes(userId: String): QuotesSnapshot? {
+        inMemoryQuotes[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[quotesCacheKey(userId)] ?: return null
+        return runCatching { json.decodeFromString(QuotesSnapshot.serializer(), raw) }.getOrNull()?.also {
+            inMemoryQuotes[userId] = it
         }
-        return partner.id
     }
 
-    private suspend fun mergeLocalPendingOrders(
-        userId: String,
-        remoteWorkspace: PersistedCustomerWorkspace
-    ): PersistedCustomerWorkspace {
-        val local = readWorkspace(userId) ?: return remoteWorkspace
-        val remoteIds = remoteWorkspace.orders.map { it.publicId }.toSet()
-        val unsyncedLocal = local.orders.filter { it.publicId !in remoteIds && it.backendId == null }
-        return if (unsyncedLocal.isEmpty()) {
-            remoteWorkspace
-        } else {
-            remoteWorkspace.copy(orders = unsyncedLocal + remoteWorkspace.orders)
+    private suspend fun writeCachedQuotes(userId: String, snapshot: QuotesSnapshot) {
+        inMemoryQuotes[userId] = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[quotesCacheKey(userId)] = json.encodeToString(QuotesSnapshot.serializer(), snapshot)
         }
+    }
+
+    /** Perfil del backend, o null si la carga falló y no hay caché. */
+    private suspend fun profileFromBackend(): CustomerProfile? =
+        if (profileApi == null) null else loadProfile().getOrNull()?.profile
+
+    private suspend fun fetchAndCacheProfile(
+        api: KarsysProfileApi,
+        accessToken: String,
+        userId: String,
+        demoKey: String?
+    ): ProfileSnapshot {
+        val baseUrl = getServerBaseUrl()
+        val me = api.me(baseUrl, accessToken)
+        var partner = api.myPartner(baseUrl, accessToken)
+        partner = applyPendingTaxId(api, baseUrl, accessToken, me, partner)
+        val permissions = PermissionSet(api.myPermissions(baseUrl, accessToken).toSet())
+        val profile = mapPartnerProfile(me, partner, demoKey)
+        val updatedAt = nowMillis()
+        writeCachedProfile(userId, CachedProfile(profile, permissions, updatedAt))
+        return ProfileSnapshot(profile, permissions, updatedAt, fromCache = false)
+    }
+
+    /**
+     * Tras un `updateMyPartner` correcto, si la recarga cae en caché se aplica la ficha
+     * que acaba de devolver el servidor para no mostrar los datos anteriores.
+     */
+    private suspend fun snapshotAfterPartnerWrite(
+        userId: String,
+        partner: MyPartnerDto,
+        demoKey: String?,
+        cached: ProfileSnapshot?
+    ): ProfileSnapshot {
+        val previous = cached?.profile ?: readCachedProfile(userId)?.profile
+        val accountType = when (partner.customerCategory) {
+            "WORKSHOP_MECHANIC", "FLEET" -> AccountType.WORKSHOP
+            else -> AccountType.PARTICULAR
+        }
+        val profile = (previous ?: CustomerProfile(
+            publicId = userId,
+            name = partner.name,
+            accountType = accountType,
+            documentId = partner.taxId.orEmpty(),
+            email = partner.email.orEmpty(),
+            demoKey = demoKey,
+            partnerId = partner.id
+        )).copy(
+            name = partner.name.ifBlank { previous?.name ?: partner.name },
+            accountType = accountType,
+            documentId = partner.taxId.orEmpty(),
+            partnerId = partner.id,
+            contactEmail = partner.email.orEmpty(),
+            phone = partner.phone.orEmpty(),
+            address = partner.address.orEmpty()
+        )
+        val permissions = cached?.permissions ?: readCachedProfile(userId)?.permissions ?: PermissionSet.NONE
+        val updatedAt = nowMillis()
+        writeCachedProfile(userId, CachedProfile(profile, permissions, updatedAt))
+        return ProfileSnapshot(profile, permissions, updatedAt, fromCache = false)
+    }
+
+    /**
+     * En el primer inicio de sesión aplica el RIF guardado en el registro, solo si la ficha
+     * todavía no tiene uno. Si el partner ya tiene RIF, se descarta la clave pendiente.
+     */
+    private suspend fun applyPendingTaxId(
+        api: KarsysProfileApi,
+        baseUrl: String,
+        accessToken: String,
+        me: MeDto,
+        partner: MyPartnerDto?
+    ): MyPartnerDto? {
+        val pending = readPendingPartnerDetails(me.email) ?: return partner
+        if (partner == null) return partner
+        if (!partner.taxId.isNullOrBlank()) {
+            clearPendingPartnerDetails(me.email)
+            return partner
+        }
+        return try {
+            val updated = api.updateMyPartner(baseUrl, accessToken, MyPartnerUpdate(taxId = pending.taxId))
+            clearPendingPartnerDetails(me.email)
+            updated
+        } catch (_: KarsysGraphQlException) {
+            partner
+        }
+    }
+
+    private fun mapPartnerProfile(
+        me: MeDto,
+        partner: MyPartnerDto?,
+        demoKey: String?
+    ): CustomerProfile {
+        val accountType = when (partner?.customerCategory) {
+            "WORKSHOP_MECHANIC", "FLEET" -> AccountType.WORKSHOP
+            else -> AccountType.PARTICULAR
+        }
+        return CustomerProfile(
+            publicId = me.id,
+            name = partner?.name?.takeIf { it.isNotBlank() } ?: me.fullName,
+            accountType = accountType,
+            documentId = partner?.taxId.orEmpty(),
+            email = me.email,
+            demoKey = demoKey,
+            partnerId = partner?.id ?: me.partnerId,
+            username = me.username,
+            contactEmail = partner?.email.orEmpty(),
+            phone = partner?.phone.orEmpty(),
+            address = partner?.address.orEmpty()
+        )
+    }
+
+    private suspend fun readCachedProfile(userId: String): CachedProfile? {
+        inMemoryProfiles[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[profileCacheKey(userId)] ?: return null
+        return runCatching { json.decodeFromString(CachedProfile.serializer(), raw) }.getOrNull()?.also {
+            inMemoryProfiles[userId] = it
+        }
+    }
+
+    private suspend fun writeCachedProfile(userId: String, cached: CachedProfile) {
+        inMemoryProfiles[userId] = cached
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[profileCacheKey(userId)] = json.encodeToString(CachedProfile.serializer(), cached)
+        }
+    }
+
+    /** Workspace local: vehículos, recompra y pedidos viven solo en el dispositivo. */
+    private suspend fun loadRemoteWorkspace(profile: CustomerProfile): PersistedCustomerWorkspace {
+        return readWorkspace(profile.publicId) ?: PersistedCustomerWorkspace()
     }
 
     private suspend fun readWorkspace(userId: String): PersistedCustomerWorkspace? {
@@ -644,63 +959,85 @@ class DefaultKarsysClientRepository(
         }
     }
 
-    private suspend fun currentAccessTokenOrNull(): String? {
-        val token = sessionRepository.sessionFlow.first().accessToken
-        return token?.takeIf { !it.startsWith("karsys_jwt_") }
+    /** Datos de registro pendientes de aplicar a la ficha de partner, por correo. */
+    internal suspend fun readPendingPartnerDetails(email: String): PendingPartnerDetails? {
+        val key = email.trim().lowercase()
+        inMemoryPendingPartners[key]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[pendingPartnerKey(key)] ?: return null
+        return runCatching { json.decodeFromString(PendingPartnerDetails.serializer(), raw) }.getOrNull()
     }
 
-    private fun bundleToProfile(
-        bundle: RemoteSessionBundle,
+    internal suspend fun clearPendingPartnerDetails(email: String) {
+        val key = email.trim().lowercase()
+        inMemoryPendingPartners.remove(key)
+        preferencesDataStore?.edit { prefs -> prefs.remove(pendingPartnerKey(key)) }
+    }
+
+    private suspend fun savePendingPartnerDetails(details: PendingPartnerDetails) {
+        inMemoryPendingPartners[details.email] = details
+        val store = preferencesDataStore ?: return
+        val encoded = json.encodeToString(PendingPartnerDetails.serializer(), details)
+        store.edit { prefs -> prefs[pendingPartnerKey(details.email)] = encoded }
+    }
+
+    private suspend fun optionalAccessToken(): String? =
+        runCatching { tokenProvider?.currentAccessToken() }.getOrNull()
+
+    private suspend fun <T> withSession(block: suspend (String?) -> T): T =
+        tokenProvider?.withAccessToken(block) ?: block(null)
+
+    private suspend fun payloadToProfile(
+        payload: AuthPayloadDto,
         demoKey: String? = null
     ): CustomerProfile {
-        val type = if (bundle.customerCategory == "WORKSHOP_MECHANIC" || bundle.customerCategory == "FLEET") {
-            AccountType.WORKSHOP
-        } else {
-            AccountType.PARTICULAR
-        }
+        val user = payload.user
+        val pendingTaxId = readPendingPartnerDetails(user.email)?.taxId
         return CustomerProfile(
-            publicId = bundle.userPublicId,
-            name = bundle.fullName,
-            accountType = type,
-            documentId = bundle.taxId ?: "V-00000000",
-            email = bundle.email,
+            publicId = user.id,
+            name = user.fullName,
+            accountType = AccountType.PARTICULAR,
+            documentId = pendingTaxId.orEmpty(),
+            email = user.email,
             demoKey = demoKey,
-            partnerId = bundle.partnerId,
-            userNumericId = bundle.userNumericId,
-            username = bundle.username
+            partnerId = user.partnerId,
+            userNumericId = null,
+            username = user.username
         )
     }
 
-    private suspend fun saveRemoteEncryptedSession(
+    private suspend fun saveRemoteSession(
         profile: CustomerProfile,
-        bundle: RemoteSessionBundle
+        payload: AuthPayloadDto
     ) {
+        val now = nowMillis()
         sessionRepository.saveSession(
             AuthSession(
-                accessToken = bundle.accessToken,
-                refreshToken = null,
+                accessToken = payload.accessToken,
+                refreshToken = payload.refreshToken,
                 userId = profile.publicId,
-                expiresAtEpochMillis = System.currentTimeMillis() + bundle.expiresInSeconds * 1000L,
+                expiresAtEpochMillis = now + payload.expiresIn * 1000L,
+                refreshExpiresAtEpochMillis = now + payload.refreshExpiresIn * 1000L,
                 customerName = profile.name,
                 accountType = profile.accountType.name,
                 documentId = profile.documentId,
                 email = profile.email,
                 demoProfileKey = profile.demoKey,
-                userNumericId = bundle.userNumericId,
-                partnerId = bundle.partnerId ?: profile.partnerId,
-                username = bundle.username
+                userNumericId = null,
+                partnerId = profile.partnerId,
+                username = profile.username
             )
         )
     }
 
-    private suspend fun saveEncryptedSession(profile: CustomerProfile) {
+    private suspend fun saveLocalSession(profile: CustomerProfile) {
         val tokenId = UuidV7Generator.generate()
         sessionRepository.saveSession(
             AuthSession(
-                accessToken = "karsys_jwt_$tokenId",
+                accessToken = "${AuthSession.DEMO_ACCESS_TOKEN_PREFIX}$tokenId",
                 refreshToken = "karsys_refresh_$tokenId",
                 userId = profile.publicId,
-                expiresAtEpochMillis = System.currentTimeMillis() + SESSION_DURATION_MILLIS,
+                expiresAtEpochMillis = nowMillis() + SESSION_DURATION_MILLIS,
                 customerName = profile.name,
                 accountType = profile.accountType.name,
                 documentId = profile.documentId,
@@ -717,6 +1054,17 @@ class DefaultKarsysClientRepository(
         private const val SESSION_DURATION_MILLIS = 7L * 24L * 60L * 60L * 1000L
         private val SERVER_URL_PREF_KEY =
             stringPreferencesKey("karsys_server_base_url_${BuildConfig.ENVIRONMENT_NAME}")
+
+        internal fun pendingPartnerKey(email: String) =
+            stringPreferencesKey("karsys_pending_partner_${email.trim().lowercase()}")
+
+        internal fun profileCacheKey(userId: String) =
+            stringPreferencesKey("karsys_profile_$userId")
+
+        internal fun quotesCacheKey(userId: String) =
+            stringPreferencesKey("karsys_quotes_$userId")
+
+        private val RATE_CACHE_KEY = stringPreferencesKey("karsys_current_rate")
 
         internal fun deriveValidUsername(
             explicitUsername: String,

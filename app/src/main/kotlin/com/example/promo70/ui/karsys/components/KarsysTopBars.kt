@@ -158,7 +158,9 @@ fun KarsysBrandHeader(
 @Composable
 fun KarsysStatusAndBcvStrip(
     isOffline: Boolean,
-    bcvRate: String,
+    bcvRate: String?,
+    rateDateLabel: String? = null,
+    rateFromCache: Boolean = false,
     modifier: Modifier = Modifier,
     serverReachable: Boolean? = null,
     lastSyncedAtLabel: String? = null,
@@ -245,18 +247,22 @@ fun KarsysStatusAndBcvStrip(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (isAlertState) KarsysWhite else KarsysSurfaceSubtle,
-                border = if (isAlertState) BorderStroke(1.dp, KarsysBorderSecondary) else null
-            ) {
-                Text(
-                    text = "BCV ${BimonetaryCalculator.formatBcvRate(bcvRate)} Bs/$",
-                    color = if (isAlertState) KarsysBurgundy else KarsysBlack,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                )
+            if (bcvRate != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isAlertState) KarsysWhite else KarsysSurfaceSubtle,
+                    border = if (isAlertState) BorderStroke(1.dp, KarsysBorderSecondary) else null
+                ) {
+                    val dateSuffix = rateDateLabel?.let { " · $it" }.orEmpty()
+                    val cacheSuffix = if (rateFromCache) " (sin conexión)" else ""
+                    Text(
+                        text = "Tasa BCV ${BimonetaryCalculator.formatBcvRate(bcvRate)}$dateSuffix$cacheSuffix",
+                        color = if (isAlertState) KarsysBurgundy else KarsysBlack,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
         HorizontalDivider(thickness = 1.dp, color = borderColor)

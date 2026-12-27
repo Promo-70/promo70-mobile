@@ -452,7 +452,7 @@ object KarsysSyntheticCatalog {
         return AssistantQueryResponse(
             mode = AssistantInputMode.VOICE,
             status = AssistantResponseStatus.ANSWER,
-            question = VOICE_SAMPLE_TRANSCRIPT,
+            clarification = VOICE_SAMPLE_TRANSCRIPT,
             interpretation = "Distribución Chevrolet Aveo 2011 · Motorización 1.6L DOHC",
             traceId = "trc-voice-7001",
             candidates = listOf(
@@ -486,7 +486,8 @@ object KarsysSyntheticCatalog {
         return AssistantQueryResponse(
             mode = AssistantInputMode.PHOTO,
             status = AssistantResponseStatus.ANSWER,
-            question = "Pastillas de freno delanteras",
+            clarification = "Pastillas de freno delanteras",
+            lowConfidence = true,
             interpretation = "Geometría de pastilla cerámica eje delantero",
             traceId = "trc-photo-7002",
             candidates = listOf(

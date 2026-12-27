@@ -1,18 +1,22 @@
 package com.example.promo70.model
 
 /**
- * Modalidad de entrada multimodal hacia la pasarela de IA (`promo70-ai`).
+ * Modalidad de entrada del asistente.
+ * `TEXT` consulta el backend; voz y foto siguen sintéticas.
  */
 enum class AssistantInputMode {
+    TEXT,
     VOICE,
     PHOTO
 }
 
 /**
- * Estado contractual de respuesta del asistente (Manual de Software v1.1, Sección 5):
- * - `ANSWER`: confianza >= 0.70
- * - `CLARIFY`: confianza en [0.50, 0.70), incluye advertencia preventiva
- * - `ABSTAIN`: confianza < 0.50, jamás inventa piezas
+ * Estado contractual de respuesta del asistente:
+ * - `ANSWER`: propone candidatos
+ * - `CLARIFY`: el asistente pregunta antes de proponer piezas
+ * - `ABSTAIN`: no hay información suficiente
+ *
+ * La banda de confianza 0,50–0,70 se indica con [AssistantQueryResponse.lowConfidence], no con `CLARIFY`.
  */
 enum class AssistantResponseStatus {
     ANSWER,
@@ -32,23 +36,28 @@ data class AssistantCandidate(
     val priceUsd: String,
     val isAvailable: Boolean,
     val confidenceScore: Double,
-    val suggestedVariant: String = ""
+    val suggestedVariant: String = "",
+    val sources: List<String> = emptyList(),
+    val isSuggestion: Boolean = true
 ) {
     val confidencePercent: Int
         get() = (confidenceScore * 100.0).toInt()
-
-    val requiresPreventiveWarning: Boolean
-        get() = confidenceScore in 0.50..<0.70
 }
 
 /**
- * Contrato estructurado de respuesta del asistente `{ status, question, candidates[], interpretation, traceId }`.
+ * Respuesta del asistente alineada con `askAssistant`.
  */
 data class AssistantQueryResponse(
     val mode: AssistantInputMode,
     val status: AssistantResponseStatus,
-    val question: String,
+    val clarification: String? = null,
     val candidates: List<AssistantCandidate>,
     val interpretation: String,
-    val traceId: String
+    val traceId: String,
+    val queryId: String? = null,
+    val message: String? = null,
+    val lowConfidence: Boolean = false,
+    val fallback: Boolean = false,
+    val fallbackOperations: List<String> = emptyList(),
+    val candidateParts: List<PartItem> = emptyList()
 )

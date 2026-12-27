@@ -150,6 +150,57 @@ class SessionDataStoreTest {
     }
 
     @Test
+    fun persistsRefreshTokenAndExpiry() = runTest {
+        val file = File(tmpFolder.newFolder(), "test_refresh_session.pb")
+        val dataStoreScope = TestScope(UnconfinedTestDispatcher(testScheduler) + Job())
+        val repository = DataStoreSessionRepository(createTestDataStore(file = file, scope = dataStoreScope))
+
+        repository.saveSession(
+            AuthSession(accessToken = "a", refreshToken = "r", refreshExpiresAtEpochMillis = 123L)
+        )
+
+        val restored = repository.sessionFlow.first()
+        assertEquals("r", restored.refreshToken)
+        assertEquals(123L, restored.refreshExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun decodesLegacySessionWithoutNewFields() = runTest {
+        val crypto = JvmAesGcmCryptoManager()
+        val serializer = EncryptedAuthSessionSerializer(cryptoManager = crypto)
+        val legacyBytes = crypto.encrypt("""{"accessToken":"a","userId":"u"}""".encodeToByteArray())
+
+        val decoded = serializer.readFrom(legacyBytes.inputStream())
+
+        assertEquals("a", decoded.accessToken)
+        assertNull(decoded.refreshExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun updateTokens_keepsRefreshExpiryWhenNull() = runTest {
+        val file = File(tmpFolder.newFolder(), "test_keep_refresh_expiry.pb")
+        val dataStoreScope = TestScope(UnconfinedTestDispatcher(testScheduler) + Job())
+        val repository = DataStoreSessionRepository(createTestDataStore(file = file, scope = dataStoreScope))
+        repository.saveSession(
+            AuthSession(accessToken = "a", refreshToken = "r", refreshExpiresAtEpochMillis = 999L)
+        )
+
+        repository.updateTokens("a2", null, null, null)
+
+        val updated = repository.sessionFlow.first()
+        assertEquals("a2", updated.accessToken)
+        assertEquals("r", updated.refreshToken)
+        assertEquals(999L, updated.refreshExpiresAtEpochMillis)
+    }
+
+    @Test
+    fun hasRemoteTokens_falseForDemoSession() {
+        assertFalse(AuthSession(accessToken = "karsys_jwt_x", refreshToken = "karsys_refresh_x").hasRemoteTokens)
+        assertFalse(AuthSession(accessToken = "a").hasRemoteTokens)
+        assertTrue(AuthSession(accessToken = "a", refreshToken = "r").hasRemoteTokens)
+    }
+
+    @Test
     fun corruptedFile_recoversGracefullyWithEmptySession() = runTest {
         val file = tmpFolder.newFile("test_corrupted_session.pb")
         file.writeBytes(byteArrayOf(0x0C, 0x01, 0x02, 0x03, 0x04))

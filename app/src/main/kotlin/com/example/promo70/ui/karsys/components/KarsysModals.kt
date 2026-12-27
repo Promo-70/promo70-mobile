@@ -37,6 +37,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +46,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,28 +66,36 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.promo70.BuildConfig
+import com.example.promo70.R
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.AssistantQueryResponse
+import com.example.promo70.model.AssistantResponseStatus
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
 import com.example.promo70.model.VehicleFilterSource
 import com.example.promo70.model.VehicleModelSpec
 import com.example.promo70.ui.karsys.AssistantStage
+import com.example.promo70.ui.karsys.AuthNotice
 import com.example.promo70.ui.karsys.AuthSheetTab
 import com.example.promo70.ui.karsys.KarsysActiveModal
 import com.example.promo70.ui.karsys.KarsysClientUiState
 import com.example.promo70.ui.karsys.PartCompatibilityStatus
+import com.example.promo70.ui.karsys.PartPriceState
 import com.example.promo70.ui.karsys.PendingAuthAction
+import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.theme.KarsysBlack
 import com.example.promo70.ui.theme.KarsysBorderDefault
 import com.example.promo70.ui.theme.KarsysBorderHairline
@@ -148,7 +158,7 @@ fun SyncOrdersDialogOverlay() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KarsysSheetContainer(
+internal fun KarsysSheetContainer(
     title: String,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
@@ -212,7 +222,11 @@ fun VehiclePickerModalSheet(
     onApplyQuickFilter: (brand: String, model: String, year: Int, variantValue: String) -> Unit,
     onPickSavedVehicle: (String) -> Unit,
     onResetFilter: () -> Unit,
-    allowSavedVehicles: Boolean = true
+    allowSavedVehicles: Boolean = true,
+    onSelectBrand: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectModel: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectYear: (Int) -> Unit = {},
+    onApplySelectedVehicle: () -> Unit = {}
 ) {
     val hasSaved = allowSavedVehicles && !uiState.isGuest && uiState.savedVehicles.isNotEmpty()
     var mode by remember(hasSaved, uiState.activeVehicleFilter) {
@@ -296,7 +310,47 @@ fun VehiclePickerModalSheet(
             )
         }
 
-        if (mode == "QUICK") {
+        if (mode == "QUICK" && uiState.vehicleSelector.brands.isNotEmpty()) {
+            val selector = uiState.vehicleSelector
+            Text(
+                text = "Selecciona marca, modelo y año. Si hay varias motorizaciones, elige una después.",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+            DropdownSelectorField(
+                label = "Marca",
+                selectedText = selector.selectedBrand?.name ?: "Elige marca",
+                options = selector.brands.map { it.name },
+                onSelect = { name -> selector.brands.firstOrNull { it.name == name }?.let(onSelectBrand) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            DropdownSelectorField(
+                label = "Modelo",
+                selectedText = selector.selectedModel?.name ?: "Elige modelo",
+                options = selector.models.map { it.name },
+                onSelect = { name -> selector.models.firstOrNull { it.name == name }?.let(onSelectModel) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            DropdownSelectorField(
+                label = "Año",
+                selectedText = selector.selectedYear?.toString() ?: "Elige año",
+                options = selector.years.map { it.toString() },
+                onSelect = { year -> year.toIntOrNull()?.let(onSelectYear) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = onApplySelectedVehicle,
+                enabled = selector.selectedBrand != null && selector.selectedModel != null && selector.selectedYear != null,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KarsysTurquoise,
+                    contentColor = KarsysWhite
+                )
+            ) {
+                Text("Aplicar filtro", fontWeight = FontWeight.Bold)
+            }
+        } else if (mode == "QUICK") {
             Text(
                 text = "Selecciona marca, modelo, año y variante para verificar compatibilidad exacta en el catálogo.",
                 fontSize = 12.sp,
@@ -731,12 +785,16 @@ fun QuickOrderModalSheet(
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                Text(
-                    text = "${uiState.formattedTotalCartVes} VES · BCV ${BimonetaryCalculator.formatBcvRate(uiState.currentBcvRate)}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KarsysTextSecondary
-                )
+                val vesTotal = uiState.formattedTotalCartVes
+                val rate = uiState.currentBcvRate
+                if (vesTotal != null && rate != null) {
+                    Text(
+                        text = "$vesTotal VES · BCV ${BimonetaryCalculator.formatBcvRate(rate)}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysTextSecondary
+                    )
+                }
             }
         }
 
@@ -862,23 +920,27 @@ fun AuthModalSheet(
     onDismiss: () -> Unit,
     onLogin: (emailOrPhone: String, password: String) -> Unit,
     onRegister: (
-        accountType: AccountType,
         name: String,
         documentId: String,
-        emailOrPhone: String,
+        email: String,
         password: String
     ) -> Unit,
-    onDemoSignIn: (String) -> Unit
+    onDemoSignIn: (String) -> Unit,
+    authNotice: AuthNotice? = null,
+    onResendVerification: (email: String) -> Unit = {},
+    onRequestPasswordReset: (email: String) -> Unit = {}
 ) {
     var activeTab by remember(modalState) { mutableStateOf(modalState.initialTab) }
     var loginEmail by remember { mutableStateOf("") }
     var loginPass by remember { mutableStateOf("") }
+    var loginPassVisible by remember { mutableStateOf(false) }
+    var resetEmail by remember { mutableStateOf("") }
 
-    var regType by remember { mutableStateOf(AccountType.PARTICULAR) }
     var regName by remember { mutableStateOf("") }
     var regDoc by remember { mutableStateOf("") }
     var regEmail by remember { mutableStateOf("") }
     var regPass by remember { mutableStateOf("") }
+    var regPassVisible by remember { mutableStateOf(false) }
 
     val isCheckout = modalState.pendingAction == PendingAuthAction.CHECKOUT
 
@@ -890,7 +952,17 @@ fun AuthModalSheet(
             PendingAuthAction.CHECKOUT -> {
                 OrderInfoNoteBox(
                     title = "Último paso:",
-                    text = "Accede o crea tu cuenta para apartar las piezas y congelar la tasa BCV.",
+                    text = "Inicia sesión para guardar tu pedido. Se enviará cuando los pedidos en línea estén disponibles.",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
+            PendingAuthAction.REQUEST_QUOTE -> {
+                OrderInfoNoteBox(
+                    title = "Cotización:",
+                    text = "Inicia sesión para solicitar la cotización. Los precios los pone el servidor.",
                     containerColor = KarsysSurfacePrimarySoft,
                     borderColor = KarsysBorderPrimary,
                     textColor = KarsysBlack,
@@ -911,10 +983,64 @@ fun AuthModalSheet(
             null -> Unit
         }
 
+        when (authNotice) {
+            is AuthNotice.VerificationPending -> {
+                var resendEmail by remember(authNotice) { mutableStateOf(authNotice.email) }
+                OrderInfoNoteBox(
+                    title = "Confirma tu correo:",
+                    text = when {
+                        authNotice.email.isBlank() ->
+                            "Tu cuenta aún no está confirmada. Escribe tu correo para reenviar el enlace."
+                        authNotice.verificationSent ->
+                            "Te enviamos un enlace a ${authNotice.email}. Confírmalo y luego inicia sesión."
+                        else -> "No pudimos enviar el correo de confirmación. Toca «Reenviar correo»."
+                    },
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+                if (authNotice.email.isBlank()) {
+                    OutlinedTextField(
+                        value = resendEmail,
+                        onValueChange = {
+                            resendEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onResendVerification(resendEmail) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, KarsysTurquoise)
+                ) {
+                    Text("Reenviar correo", color = KarsysTurquoise, fontWeight = FontWeight.Bold)
+                }
+            }
+            is AuthNotice.PasswordResetSent -> {
+                OrderInfoNoteBox(
+                    title = "Revisa tu correo:",
+                    text = "Si el correo está registrado, recibirás un enlace para restablecer tu contraseña (vence en 30 minutos).",
+                    containerColor = KarsysSurfacePrimarySoft,
+                    borderColor = KarsysBorderPrimary,
+                    textColor = KarsysBlack,
+                    titleColor = KarsysTurquoise
+                )
+            }
+            null -> Unit
+        }
+
         SegmentedSelector(
             leftLabel = "Iniciar sesión",
             rightLabel = "Crear cuenta",
-            isLeftSelected = activeTab == AuthSheetTab.LOGIN,
+            isLeftSelected = activeTab != AuthSheetTab.REGISTER,
             onSelectLeft = {
                 activeTab = AuthSheetTab.LOGIN
                 onClearError()
@@ -953,18 +1079,15 @@ fun AuthModalSheet(
                 }
                 Column {
                     FieldLabel("Contraseña *")
-                    OutlinedTextField(
+                    PasswordOutlinedTextField(
                         value = loginPass,
                         onValueChange = {
                             loginPass = it
                             onClearError()
                         },
-                        placeholder = { Text("••••••••", fontSize = 12.5.sp) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = karsysTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "••••••••",
+                        visible = loginPassVisible,
+                        onToggleVisibility = { loginPassVisible = !loginPassVisible }
                     )
                     if (errorMessage != null) {
                         Text(
@@ -995,6 +1118,17 @@ fun AuthModalSheet(
                     )
                 }
 
+                TextButton(
+                    onClick = {
+                        resetEmail = loginEmail.takeIf { it.contains("@") }.orEmpty()
+                        activeTab = AuthSheetTab.FORGOT_PASSWORD
+                        onClearError()
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("¿Olvidaste tu contraseña?", color = KarsysTurquoise, fontWeight = FontWeight.SemiBold)
+                }
+
                 HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
                 Text(
@@ -1016,38 +1150,58 @@ fun AuthModalSheet(
                     onClick = { onDemoSignIn("taller") }
                 )
             }
-        } else {
+        } else if (activeTab == AuthSheetTab.FORGOT_PASSWORD) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                FieldLabel("Tipo de perfil")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AccountType.entries.forEach { type ->
-                        val isSelected = regType == type
-                        val label = if (type == AccountType.WORKSHOP) "Taller / Flota" else "Particular"
-                        Surface(
-                            onClick = { regType = type },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) KarsysSurfacePrimarySoft else KarsysWhite,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) KarsysTurquoise else KarsysBorderDefault
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) KarsysTurquoise else KarsysBlack,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp)
-                            )
-                        }
+                Column {
+                    FieldLabel("Correo de tu cuenta *")
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = {
+                            resetEmail = it
+                            onClearError()
+                        },
+                        placeholder = { Text("cliente@correo.com", fontSize = 12.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = karsysTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage,
+                            color = KarsysBurgundy,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
                     }
                 }
-
+                Button(
+                    onClick = { onRequestPasswordReset(resetEmail) },
+                    enabled = !isOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite,
+                        disabledContainerColor = KarsysSurfaceSubtle,
+                        disabledContentColor = KarsysSilverGray
+                    )
+                ) {
+                    Text("Enviar enlace de recuperación", fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = {
+                        activeTab = AuthSheetTab.LOGIN
+                        onClearError()
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Volver a iniciar sesión", color = KarsysTurquoise, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -1102,18 +1256,15 @@ fun AuthModalSheet(
 
                 Column {
                     FieldLabel("Crear contraseña *")
-                    OutlinedTextField(
+                    PasswordOutlinedTextField(
                         value = regPass,
                         onValueChange = {
                             regPass = it
                             onClearError()
                         },
-                        placeholder = { Text("Mínimo 8 caracteres", fontSize = 12.5.sp) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = karsysTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Mínimo 8 caracteres",
+                        visible = regPassVisible,
+                        onToggleVisibility = { regPassVisible = !regPassVisible }
                     )
                     if (errorMessage != null) {
                         Text(
@@ -1127,7 +1278,7 @@ fun AuthModalSheet(
                 }
 
                 Button(
-                    onClick = { onRegister(regType, regName, regDoc, regEmail, regPass) },
+                    onClick = { onRegister(regName, regDoc, regEmail, regPass) },
                     enabled = !isOffline,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
@@ -1139,7 +1290,7 @@ fun AuthModalSheet(
                     )
                 ) {
                     Text(
-                        text = if (isCheckout) "Registrarme y confirmar compra" else "Crear cuenta",
+                        text = "Crear cuenta",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1189,9 +1340,16 @@ private fun DemoAccountRowButton(
 fun AccountProfileModalSheet(
     uiState: KarsysClientUiState,
     onDismiss: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onSignOutEverywhere: () -> Unit = {},
+    onStartProfileEdit: () -> Unit = {},
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
+    onSaveProfile: () -> Unit = {},
+    onCancelProfileEdit: () -> Unit = {},
+    onOpenQuotes: () -> Unit = {}
 ) {
     val customer = uiState.customer ?: return
+    val form = uiState.profileForm
     KarsysSheetContainer(
         title = "Perfil del cliente",
         onDismiss = onDismiss
@@ -1218,10 +1376,45 @@ fun AccountProfileModalSheet(
                 color = KarsysBlack
             )
             Text(
-                text = "Documento: ${customer.documentId} · ${customer.email}",
+                text = "Documento: ${customer.documentId.ifBlank { "Sin registrar" }}",
                 fontSize = 12.sp,
                 color = KarsysTextSecondary
             )
+            Text(
+                text = "Correo de la cuenta: ${customer.email}",
+                fontSize = 12.sp,
+                color = KarsysTextSecondary
+            )
+            if (customer.contactEmail.isNotBlank()) {
+                Text(
+                    text = "Correo de contacto: ${customer.contactEmail}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            if (customer.phone.isNotBlank()) {
+                Text(
+                    text = "Teléfono: ${customer.phone}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            if (customer.address.isNotBlank()) {
+                Text(
+                    text = "Dirección: ${customer.address}",
+                    fontSize = 12.sp,
+                    color = KarsysTextSecondary
+                )
+            }
+            uiState.profileUpdatedAtLabel?.let { label ->
+                Text(
+                    text = "Actualizado: $label",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KarsysBurgundy,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
+            }
             Text(
                 text = "Sesión resguardada con AES-256-GCM (Android Keystore + DataStore)",
                 fontSize = 10.5.sp,
@@ -1234,6 +1427,49 @@ fun AccountProfileModalSheet(
                 fontSize = 11.5.sp,
                 color = KarsysTextSecondary
             )
+        }
+
+        if (form != null) {
+            ProfileEditFields(
+                accountEmail = customer.email,
+                form = form,
+                onProfileFormChange = onProfileFormChange
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancelProfileEdit,
+                    enabled = !form.isSaving,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, KarsysBorderDefault)
+                ) {
+                    Text("Cancelar", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onSaveProfile,
+                    enabled = !form.isSaving && !uiState.isOffline,
+                    modifier = Modifier.weight(1.3f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text(if (form.isSaving) "Guardando…" else "Guardar", fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (customer.demoKey == null) {
+            OutlinedButton(
+                onClick = onStartProfileEdit,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, KarsysBorderDefault)
+            ) {
+                Text("Editar perfil", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
         }
 
         Row(
@@ -1260,23 +1496,129 @@ fun AccountProfileModalSheet(
                 Text("Cerrar sesión", fontWeight = FontWeight.Bold)
             }
         }
+
+        if (uiState.quotesEnabled) {
+            OutlinedButton(
+                onClick = onOpenQuotes,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Mis cotizaciones", color = KarsysBlack, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (customer.demoKey == null) {
+            TextButton(
+                onClick = onSignOutEverywhere,
+                enabled = !uiState.isOffline,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Cerrar sesión en todos los dispositivos",
+                    color = KarsysBurgundy,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileEditFields(
+    accountEmail: String,
+    form: ProfileFormState,
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit
+) {
+    FieldLabel("Correo de la cuenta")
+    OutlinedTextField(
+        value = accountEmail,
+        onValueChange = {},
+        readOnly = true,
+        enabled = false,
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    ProfileFormField(
+        label = "RIF / cédula",
+        value = form.taxId,
+        error = form.fieldErrors["taxId"],
+        onValueChange = { value -> onProfileFormChange { it.copy(taxId = value) } }
+    )
+    ProfileFormField(
+        label = "Nombre",
+        value = form.name,
+        error = form.fieldErrors["name"],
+        onValueChange = { value -> onProfileFormChange { it.copy(name = value) } }
+    )
+    ProfileFormField(
+        label = "Correo de contacto",
+        value = form.contactEmail,
+        error = form.fieldErrors["email"],
+        onValueChange = { value -> onProfileFormChange { it.copy(contactEmail = value) } }
+    )
+    ProfileFormField(
+        label = "Teléfono",
+        value = form.phone,
+        error = form.fieldErrors["phone"],
+        onValueChange = { value -> onProfileFormChange { it.copy(phone = value) } }
+    )
+    ProfileFormField(
+        label = "Dirección",
+        value = form.address,
+        error = form.fieldErrors["address"],
+        onValueChange = { value -> onProfileFormChange { it.copy(address = value) } }
+    )
+}
+
+@Composable
+private fun ProfileFormField(
+    label: String,
+    value: String,
+    error: String?,
+    onValueChange: (String) -> Unit
+) {
+    FieldLabel(label)
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        isError = error != null,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (error != null) {
+        Text(
+            text = error,
+            color = KarsysBurgundy,
+            fontSize = 11.5.sp,
+            modifier = Modifier.padding(top = 2.dp)
+        )
     }
 }
 
 /**
- * Modal 6: Asistente IA Multimodal (Búsqueda por Voz e Identificación de pieza por Foto).
+ * Modal 6: Asistente IA (texto contra el backend; voz y foto sintéticas).
  */
 @Composable
 fun AssistantModalSheet(
     modalState: KarsysActiveModal.Assistant,
     partsCatalog: List<PartItem>,
-    bcvRate: String,
+    bcvRate: String?,
     onDismiss: () -> Unit,
     onFinishCapture: () -> Unit,
-    onAddCandidate: (AssistantCandidate) -> Unit
+    onAddCandidate: (AssistantCandidate) -> Unit,
+    onTextChange: (String) -> Unit = {},
+    onSubmitText: () -> Unit = {},
+    onAnswerClarification: (String) -> Unit = {},
+    onChooseCandidate: (AssistantCandidate) -> Unit = {},
+    onGoToSearch: (String) -> Unit = {}
 ) {
     val sheetTitle = when {
         modalState.stage == AssistantStage.RESULTS -> "Sugerencias del asistente"
+        modalState.mode == AssistantInputMode.TEXT -> "Describir el repuesto"
         modalState.mode == AssistantInputMode.VOICE -> "Búsqueda por voz"
         else -> "Identificar pieza por foto"
     }
@@ -1287,10 +1629,15 @@ fun AssistantModalSheet(
     ) {
         when (modalState.stage) {
             AssistantStage.CAPTURING -> {
-                if (modalState.mode == AssistantInputMode.VOICE) {
-                    VoiceCaptureStage(onStopCapture = onFinishCapture)
-                } else {
-                    CameraCaptureStage(
+                when (modalState.mode) {
+                    AssistantInputMode.TEXT -> TextCaptureStage(
+                        draftText = modalState.draftText,
+                        validationError = modalState.validationError,
+                        onTextChange = onTextChange,
+                        onSubmit = onSubmitText
+                    )
+                    AssistantInputMode.VOICE -> VoiceCaptureStage(onStopCapture = onFinishCapture)
+                    AssistantInputMode.PHOTO -> CameraCaptureStage(
                         onClose = onDismiss,
                         onCapturePhoto = onFinishCapture
                     )
@@ -1313,10 +1660,10 @@ fun AssistantModalSheet(
                         modifier = Modifier.size(32.dp)
                     )
                     Text(
-                        text = if (modalState.mode == AssistantInputMode.VOICE) {
-                            "Consultando catálogo técnico..."
-                        } else {
-                            "Analizando geometría y referencia..."
+                        text = when (modalState.mode) {
+                            AssistantInputMode.TEXT -> "Consultando al asistente..."
+                            AssistantInputMode.VOICE -> "Consultando catálogo técnico..."
+                            AssistantInputMode.PHOTO -> "Analizando geometría y referencia..."
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -1326,14 +1673,22 @@ fun AssistantModalSheet(
             }
             AssistantStage.RESULTS -> {
                 val response = modalState.response
-                if (response != null) {
+                if (response != null && modalState.mode == AssistantInputMode.TEXT) {
+                    TextAssistantResults(
+                        response = response,
+                        validationError = modalState.validationError,
+                        onAnswerClarification = onAnswerClarification,
+                        onChooseCandidate = onChooseCandidate,
+                        onGoToSearch = onGoToSearch
+                    )
+                } else if (response != null) {
                     val headerPrefix = if (response.mode == AssistantInputMode.PHOTO) {
                         "Pieza detectada:"
                     } else {
                         "Consulta:"
                     }
                     OrderInfoNoteBox(
-                        title = "$headerPrefix \"${response.question}\"",
+                        title = "$headerPrefix \"${response.clarification.orEmpty()}\"",
                         text = "${response.interpretation} · Trace: ${response.traceId}",
                         containerColor = KarsysSurfacePrimarySoft,
                         borderColor = KarsysBorderPrimary,
@@ -1395,14 +1750,14 @@ fun AssistantModalSheet(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (candidate.requiresPreventiveWarning) {
+                                            color = if (response.lowConfidence) {
                                                 KarsysSurfaceSecondarySoft
                                             } else {
                                                 KarsysSurfacePrimarySoft
                                             },
                                             border = BorderStroke(
                                                 1.dp,
-                                                if (candidate.requiresPreventiveWarning) {
+                                                if (response.lowConfidence) {
                                                     KarsysBorderSecondary
                                                 } else {
                                                     KarsysBorderPrimary
@@ -1411,7 +1766,7 @@ fun AssistantModalSheet(
                                         ) {
                                             Text(
                                                 text = "${candidate.confidencePercent}% match",
-                                                color = if (candidate.requiresPreventiveWarning) {
+                                                color = if (response.lowConfidence) {
                                                     KarsysBurgundy
                                                 } else {
                                                     KarsysTurquoise
@@ -1436,7 +1791,7 @@ fun AssistantModalSheet(
                                     }
                                 }
 
-                                if (candidate.requiresPreventiveWarning) {
+                                if (response.lowConfidence) {
                                     Text(
                                         text = "Advertencia preventiva: confianza intermedia (0.50–0.70). Verifica modelo antes de comprar.",
                                         fontSize = 10.5.sp,
@@ -1471,11 +1826,13 @@ fun AssistantModalSheet(
                                             fontWeight = FontWeight.ExtraBold,
                                             color = KarsysBlack
                                         )
-                                        Text(
-                                            text = "${BimonetaryCalculator.formatVes(candidate.priceUsd, bcvRate, 1)} VES",
-                                            fontSize = 11.sp,
-                                            color = KarsysTextSecondary
-                                        )
+                                        if (bcvRate != null) {
+                                            Text(
+                                                text = "${BimonetaryCalculator.formatVes(candidate.priceUsd, bcvRate, 1)} VES",
+                                                fontSize = 11.sp,
+                                                color = KarsysTextSecondary
+                                            )
+                                        }
                                     }
                                     Button(
                                         onClick = { onAddCandidate(candidate) },
@@ -1493,6 +1850,193 @@ fun AssistantModalSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextCaptureStage(
+    draftText: String,
+    validationError: String?,
+    onTextChange: (String) -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = draftText,
+            onValueChange = onTextChange,
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            label = { Text("Describe el repuesto") },
+            supportingText = {
+                Text("${draftText.length}/1000")
+            }
+        )
+        if (validationError != null) {
+            Text(
+                text = validationError,
+                color = KarsysBurgundy,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Button(
+            onClick = onSubmit,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KarsysTurquoise,
+                contentColor = KarsysWhite
+            )
+        ) {
+            Text("Consultar", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun TextAssistantResults(
+    response: AssistantQueryResponse,
+    validationError: String?,
+    onAnswerClarification: (String) -> Unit,
+    onChooseCandidate: (AssistantCandidate) -> Unit,
+    onGoToSearch: (String) -> Unit
+) {
+    var clarificationReply by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            response.fallback -> {
+                Text(
+                    text = response.message.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Button(
+                    onClick = { onGoToSearch("searchByCode") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text("Buscar por código", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { onGoToSearch("searchByVehicle") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Buscar por vehículo", fontWeight = FontWeight.Bold, color = KarsysTurquoise)
+                }
+            }
+            response.status == AssistantResponseStatus.CLARIFY -> {
+                Text(
+                    text = response.clarification.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = clarificationReply,
+                    onValueChange = { clarificationReply = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    label = { Text("Tu respuesta") }
+                )
+                if (validationError != null) {
+                    Text(
+                        text = validationError,
+                        color = KarsysBurgundy,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Button(
+                    onClick = { onAnswerClarification(clarificationReply) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KarsysTurquoise,
+                        contentColor = KarsysWhite
+                    )
+                ) {
+                    Text("Responder", fontWeight = FontWeight.Bold)
+                }
+            }
+            response.status == AssistantResponseStatus.ABSTAIN -> {
+                Text(
+                    text = response.message.orEmpty(),
+                    color = KarsysBlack,
+                    fontSize = 14.sp
+                )
+            }
+            else -> {
+                if (response.lowConfidence) {
+                    Text(
+                        text = "Confianza baja: verifica la compatibilidad antes de comprar.",
+                        color = KarsysBurgundy,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                response.candidates.forEach { candidate ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = KarsysWhite,
+                        border = BorderStroke(1.dp, KarsysBorderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sugerencia",
+                                color = KarsysTurquoise,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = candidate.name,
+                                color = KarsysBlack,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${candidate.compatibilityLabel} · OEM ${candidate.oemCode}",
+                                color = KarsysTextSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${candidate.confidencePercent}% de confianza",
+                                color = KarsysTextSecondary,
+                                fontSize = 12.sp
+                            )
+                            candidate.sources.forEach { source ->
+                                Text(
+                                    text = source,
+                                    color = KarsysTextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Button(
+                                onClick = { onChooseCandidate(candidate) },
+                                enabled = candidate.isAvailable,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KarsysTurquoise,
+                                    contentColor = KarsysWhite
+                                )
+                            ) {
+                                Text("Elegir esta pieza", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1972,6 +2516,40 @@ private fun DropdownSelectorField(
     }
 }
 
+/**
+ * Campo de contraseña con ojo para mostrarla u ocultarla.
+ */
+@Composable
+private fun PasswordOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    visible: Boolean,
+    onToggleVisibility: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, fontSize = 12.5.sp) },
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = karsysTextFieldColors(),
+        trailingIcon = {
+            IconButton(onClick = onToggleVisibility) {
+                Icon(
+                    painter = painterResource(
+                        if (visible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+                    ),
+                    contentDescription = if (visible) "Ocultar contraseña" else "Mostrar contraseña",
+                    tint = KarsysTextSecondary
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
 @Composable
 private fun FieldLabel(text: String) {
     Text(
@@ -2136,12 +2714,17 @@ fun ServerConfigModalSheet(
 @Composable
 fun PartDetailModalSheet(
     part: PartItem,
-    bcvRate: String,
+    bcvRate: String?,
+    partPrice: PartPriceState? = null,
+    onQuantityChange: (Int) -> Unit = {},
     isOffline: Boolean,
     compatibilityStatus: PartCompatibilityStatus,
     activeVehicleLabel: String?,
     onSelectVehicle: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    quotesEnabled: Boolean = false,
+    onRequestQuote: () -> Unit = {},
+    onAddToCart: () -> Unit = {}
 ) {
     KarsysSheetContainer(
         title = "Detalle del repuesto",
@@ -2349,7 +2932,9 @@ fun PartDetailModalSheet(
 
         HorizontalDivider(thickness = 1.dp, color = KarsysBorderHairline)
 
-        if (part.quoteRequired) {
+        val livePrice = partPrice?.price
+        val quoteRequired = livePrice?.quoteRequired ?: part.quoteRequired
+        if (quoteRequired) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Precio por cotizar",
@@ -2358,27 +2943,86 @@ fun PartDetailModalSheet(
                     color = KarsysBlack
                 )
                 Text(
-                    text = "Monto sujeto a cotización vigente",
+                    text = livePrice?.quoteMessage ?: "Monto sujeto a cotización vigente",
                     fontSize = 11.5.sp,
                     color = KarsysTextSecondary
                 )
             }
         } else {
+            val usd = livePrice?.usd ?: part.priceUsd
+            val ves = livePrice?.ves
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = BimonetaryCalculator.formatUsd(part.priceUsd),
+                    text = BimonetaryCalculator.formatUsd(usd),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                Text(
-                    text = "${BimonetaryCalculator.formatVes(part.priceUsd, bcvRate, 1)} VES (tasa BCV)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KarsysTextSecondary
-                )
+                val vesLabel = when {
+                    ves != null -> "$ves VES (tasa BCV)"
+                    bcvRate != null -> "${BimonetaryCalculator.formatVes(usd, bcvRate, partPrice?.quantity ?: 1)} VES (tasa BCV)"
+                    else -> null
+                }
+                if (vesLabel != null) {
+                    Text(
+                        text = vesLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KarsysTextSecondary
+                    )
+                }
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Cantidad",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KarsysBlack
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { onQuantityChange(-1) }) {
+                    Text("−", color = KarsysBlack, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "${partPrice?.quantity ?: 1}",
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = KarsysBlack
+                )
+                OutlinedButton(onClick = { onQuantityChange(1) }) {
+                    Text("+", color = KarsysBlack, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Button(
+            onClick = onAddToCart,
+            enabled = part.isAvailable,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KarsysTurquoise,
+                contentColor = KarsysWhite
+            )
+        ) {
+            Text(
+                text = if (part.isAvailable) "Agregar al carrito" else "Agotado",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        QuoteRequestButton(
+            quotesEnabled = quotesEnabled,
+            isOffline = isOffline,
+            onRequestQuote = onRequestQuote
+        )
     }
 }
 

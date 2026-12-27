@@ -36,7 +36,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.promo70.data.local.datastore.authSessionDataStore
 import com.example.promo70.data.local.datastore.userPreferencesDataStore
 import com.example.promo70.data.remote.AndroidNetworkConnectivityObserver
+import com.example.promo70.data.remote.KarsysGraphQlClient
 import com.example.promo70.data.remote.KarsysRemoteDataSource
+import com.example.promo70.data.remote.assistant.KarsysAssistantApi
+import com.example.promo70.data.remote.auth.KarsysAuthApi
+import com.example.promo70.data.remote.catalog.KarsysCatalogApi
+import com.example.promo70.data.remote.catalog.PublicCatalogSource
+import com.example.promo70.data.remote.profile.KarsysProfileApi
+import com.example.promo70.data.remote.quotes.KarsysQuotesApi
 import com.example.promo70.data.repository.DataStoreSessionRepository
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
@@ -45,6 +52,7 @@ import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
+import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.karsys.components.AccountProfileModalSheet
 import com.example.promo70.ui.karsys.components.ActiveVehicleFilterCard
 import com.example.promo70.ui.karsys.components.AddVehicleModalSheet
@@ -61,6 +69,8 @@ import androidx.compose.foundation.BorderStroke
 import com.example.promo70.ui.karsys.components.OrdersTabContent
 import com.example.promo70.ui.karsys.components.PartCatalogCard
 import com.example.promo70.ui.karsys.components.PartDetailModalSheet
+import com.example.promo70.ui.karsys.components.QuoteDetailModalSheet
+import com.example.promo70.ui.karsys.components.QuotesModalSheet
 import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
 import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
@@ -85,19 +95,28 @@ import kotlinx.coroutines.delay
  * Pantalla raíz Stateful de la aplicación móvil de clientes de Karsys Motriz.
  * Conecta el [KarsysClientViewModel] con los almacenes locales de Jetpack DataStore
  * (`authSessionDataStore` cifrado con Android Keystore y `userPreferencesDataStore`).
+ * [presentationMode] queda en falso en el arranque: muestra cuenta, vehículos, pedidos,
+ * repetición, asistente y el simulador de conexión. Solo la vista previa del catálogo lo activa.
  */
 @Composable
 fun KarsysClientScreen(
     modifier: Modifier = Modifier,
-    presentationMode: Boolean = true
+    presentationMode: Boolean = false
 ) {
     val appContext = LocalContext.current.applicationContext
     val viewModel: KarsysClientViewModel = viewModel {
         val sessionRepo = DataStoreSessionRepository(appContext.authSessionDataStore)
+        val graphQlClient = KarsysGraphQlClient()
         val clientRepo = DefaultKarsysClientRepository(
             sessionRepository = sessionRepo,
             preferencesDataStore = appContext.userPreferencesDataStore,
-            remoteDataSource = KarsysRemoteDataSource()
+            remoteDataSource = KarsysRemoteDataSource(graphQlClient),
+            authApi = KarsysAuthApi(graphQlClient),
+            profileApi = KarsysProfileApi(graphQlClient),
+            catalogApi = KarsysCatalogApi(graphQlClient),
+            publicCatalogSource = PublicCatalogSource(graphQlClient),
+            quotesApi = KarsysQuotesApi(graphQlClient),
+            assistantApi = KarsysAssistantApi(graphQlClient)
         )
         val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
         KarsysClientViewModel(
@@ -143,22 +162,44 @@ fun KarsysClientScreen(
         onOpenAuth = { viewModel.openAuthModal() },
         onClearAuthError = viewModel::clearAuthError,
         onLogin = viewModel::submitLogin,
-        onRegister = { type, name, doc, email, pass ->
-            viewModel.submitRegistration(type, name, doc, email, pass)
+        onRegister = { name, doc, email, pass ->
+            viewModel.submitRegistration(name, doc, email, pass)
         },
         onDemoSignIn = viewModel::signInWithDemoProfile,
         onSignOut = viewModel::signOut,
         onOpenAssistant = viewModel::openAssistantModal,
         onFinishAssistantCapture = viewModel::finishAssistantCaptureAndAnalyze,
         onAddAssistantCandidate = viewModel::addAssistantCandidateToCart,
+        onAssistantTextChange = viewModel::updateAssistantText,
+        onSubmitAssistantText = viewModel::submitAssistantText,
+        onAnswerAssistantClarification = viewModel::answerAssistantClarification,
+        onChooseAssistantCandidate = viewModel::chooseAssistantCandidate,
+        onGoToSearchFromAssistant = viewModel::goToSearchFromAssistant,
         onCloseModal = viewModel::closeModal,
         onOpenServerConfig = viewModel::openServerConfigModal,
         onSaveServerConfig = viewModel::updateServerUrlAndTest,
         onSelectVariantPromptOption = viewModel::resolveVehicleSearchVariantPrompt,
         onDeliveryAddressChange = viewModel::updateDeliveryAddress,
         onRequestQuote = viewModel::requestQuoteForPart,
+        onOpenQuotes = viewModel::openQuotes,
+        onOpenQuoteDetail = viewModel::openQuoteDetail,
+        onConvertQuote = viewModel::convertQuote,
+        onRequoteQuote = viewModel::requoteQuote,
+        onDismissRequoteOffer = viewModel::dismissRequoteOffer,
         onClearAllFilters = viewModel::clearAllFilters,
         onOpenPartDetail = viewModel::openPartDetailModal,
+        onUpdatePartPriceQuantity = viewModel::updatePartPriceQuantity,
+        onSelectVehicleBrand = viewModel::selectVehicleBrand,
+        onSelectVehicleModel = viewModel::selectVehicleModel,
+        onSelectVehicleYear = viewModel::selectVehicleYear,
+        onApplySelectedVehicle = viewModel::applySelectedVehicle,
+        onResendVerification = viewModel::resendVerificationEmail,
+        onRequestPasswordReset = viewModel::requestPasswordReset,
+        onSignOutEverywhere = viewModel::signOutEverywhere,
+        onStartProfileEdit = viewModel::startProfileEdit,
+        onProfileFormChange = viewModel::updateProfileForm,
+        onSaveProfile = viewModel::saveProfile,
+        onCancelProfileEdit = viewModel::cancelProfileEdit,
         presentationMode = presentationMode,
         modifier = modifier
     )
@@ -204,10 +245,9 @@ fun KarsysClientScreenContent(
     onClearAuthError: () -> Unit,
     onLogin: (emailOrPhone: String, password: String) -> Unit,
     onRegister: (
-        accountType: AccountType,
         name: String,
         documentId: String,
-        emailOrPhone: String,
+        email: String,
         password: String
     ) -> Unit,
     onDemoSignIn: (String) -> Unit,
@@ -215,6 +255,11 @@ fun KarsysClientScreenContent(
     onOpenAssistant: (AssistantInputMode) -> Unit,
     onFinishAssistantCapture: () -> Unit,
     onAddAssistantCandidate: (AssistantCandidate) -> Unit,
+    onAssistantTextChange: (String) -> Unit = {},
+    onSubmitAssistantText: () -> Unit = {},
+    onAnswerAssistantClarification: (String) -> Unit = {},
+    onChooseAssistantCandidate: (AssistantCandidate) -> Unit = {},
+    onGoToSearchFromAssistant: (String) -> Unit = {},
     onCloseModal: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenServerConfig: () -> Unit = {},
@@ -224,7 +269,24 @@ fun KarsysClientScreenContent(
     onRequestQuote: (String) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onOpenPartDetail: (String) -> Unit = {},
-    presentationMode: Boolean = true
+    onUpdatePartPriceQuantity: (Int) -> Unit = {},
+    onSelectVehicleBrand: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectVehicleModel: (com.example.promo70.data.remote.catalog.VehicleOptionDto) -> Unit = {},
+    onSelectVehicleYear: (Int) -> Unit = {},
+    onApplySelectedVehicle: () -> Unit = {},
+    onResendVerification: (String) -> Unit = {},
+    onRequestPasswordReset: (String) -> Unit = {},
+    onSignOutEverywhere: () -> Unit = {},
+    onStartProfileEdit: () -> Unit = {},
+    onProfileFormChange: ((ProfileFormState) -> ProfileFormState) -> Unit = {},
+    onSaveProfile: () -> Unit = {},
+    onCancelProfileEdit: () -> Unit = {},
+    onOpenQuotes: () -> Unit = {},
+    onOpenQuoteDetail: (String) -> Unit = {},
+    onConvertQuote: (String) -> Unit = {},
+    onRequoteQuote: (String) -> Unit = {},
+    onDismissRequoteOffer: () -> Unit = {},
+    presentationMode: Boolean = false
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -239,6 +301,8 @@ fun KarsysClientScreenContent(
                 KarsysStatusAndBcvStrip(
                     isOffline = uiState.isOffline,
                     bcvRate = uiState.currentBcvRate,
+                    rateDateLabel = uiState.rateEffectiveDateLabel,
+                    rateFromCache = uiState.rateFromCache,
                     serverReachable = uiState.serverReachable,
                     lastSyncedAtLabel = uiState.lastSyncedAtLabel,
                     onStatusClick = onOpenServerConfig,
@@ -365,7 +429,11 @@ fun KarsysClientScreenContent(
                 onApplyQuickFilter = onApplyQuickFilter,
                 onPickSavedVehicle = onSelectSavedVehicleFilter,
                 onResetFilter = onClearVehicleFilter,
-                allowSavedVehicles = !presentationMode
+                allowSavedVehicles = !presentationMode,
+                onSelectBrand = onSelectVehicleBrand,
+                onSelectModel = onSelectVehicleModel,
+                onSelectYear = onSelectVehicleYear,
+                onApplySelectedVehicle = onApplySelectedVehicle
             )
         }
         is KarsysActiveModal.PartDetail -> {
@@ -374,11 +442,16 @@ fun KarsysClientScreenContent(
                 PartDetailModalSheet(
                     part = part,
                     bcvRate = uiState.currentBcvRate,
+                    partPrice = uiState.partPrice,
+                    onQuantityChange = onUpdatePartPriceQuantity,
                     isOffline = uiState.isOffline,
                     compatibilityStatus = uiState.evaluatePartCompatibility(part),
                     activeVehicleLabel = uiState.activeVehicleFilter?.fullReferenceLabel,
                     onSelectVehicle = onOpenVehiclePicker,
                     onDismiss = onCloseModal,
+                    quotesEnabled = uiState.quotesEnabled,
+                    onRequestQuote = { onRequestQuote(part.id) },
+                    onAddToCart = { onAddPartToCart(part.id) }
                 )
             }
         }
@@ -415,7 +488,10 @@ fun KarsysClientScreenContent(
                     onDismiss = onCloseModal,
                     onLogin = onLogin,
                     onRegister = onRegister,
-                    onDemoSignIn = onDemoSignIn
+                    onDemoSignIn = onDemoSignIn,
+                    authNotice = uiState.authNotice,
+                    onResendVerification = onResendVerification,
+                    onRequestPasswordReset = onRequestPasswordReset
                 )
             }
         }
@@ -424,7 +500,13 @@ fun KarsysClientScreenContent(
                 AccountProfileModalSheet(
                     uiState = uiState,
                     onDismiss = onCloseModal,
-                    onSignOut = onSignOut
+                    onSignOut = onSignOut,
+                    onSignOutEverywhere = onSignOutEverywhere,
+                    onStartProfileEdit = onStartProfileEdit,
+                    onProfileFormChange = onProfileFormChange,
+                    onSaveProfile = onSaveProfile,
+                    onCancelProfileEdit = onCancelProfileEdit,
+                    onOpenQuotes = onOpenQuotes
                 )
             }
         }
@@ -436,7 +518,12 @@ fun KarsysClientScreenContent(
                     bcvRate = uiState.currentBcvRate,
                     onDismiss = onCloseModal,
                     onFinishCapture = onFinishAssistantCapture,
-                    onAddCandidate = onAddAssistantCandidate
+                    onAddCandidate = onAddAssistantCandidate,
+                    onTextChange = onAssistantTextChange,
+                    onSubmitText = onSubmitAssistantText,
+                    onAnswerClarification = onAnswerAssistantClarification,
+                    onChooseCandidate = onChooseAssistantCandidate,
+                    onGoToSearch = onGoToSearchFromAssistant
                 )
             }
         }
@@ -446,6 +533,31 @@ fun KarsysClientScreenContent(
                     sequenceNumber = modal.sequenceNumber,
                     onDismiss = onCloseModal,
                     onConfirmCancel = onConfirmCancelOrder
+                )
+            }
+        }
+        KarsysActiveModal.Quotes -> {
+            if (!presentationMode) {
+                QuotesModalSheet(
+                    quotesState = uiState.quotesState,
+                    isOffline = uiState.isOffline,
+                    onDismiss = onCloseModal,
+                    onOpenQuote = onOpenQuoteDetail,
+                    onConvert = onConvertQuote,
+                    onRequote = onRequoteQuote,
+                    onDismissRequote = onDismissRequoteOffer
+                )
+            }
+        }
+        is KarsysActiveModal.QuoteDetail -> {
+            if (!presentationMode) {
+                QuoteDetailModalSheet(
+                    quote = uiState.quotesState.quotes.firstOrNull { it.publicId == modal.publicId },
+                    isOffline = uiState.isOffline,
+                    busy = uiState.quotesState.busyQuoteId == modal.publicId,
+                    onDismiss = onCloseModal,
+                    onConvert = onConvertQuote,
+                    onRequote = onRequoteQuote
                 )
             }
         }
@@ -571,7 +683,13 @@ private fun CatalogTabList(
             }
         }
 
-        if (displayedParts.isEmpty()) {
+        if (!uiState.catalogAvailable && !uiState.hasAnyActiveFilter) {
+            item {
+                DashedEmptyStateCard(
+                    message = "Catálogo disponible próximamente. Busca por código o por vehículo."
+                )
+            }
+        } else if (displayedParts.isEmpty()) {
             item {
                 DashedEmptyStateCard(
                     message = "No encontramos repuestos con los filtros seleccionados.\nReinicia la búsqueda, el vehículo o la categoría para empezar de nuevo.",
@@ -647,13 +765,14 @@ fun KarsysClientCatalogPreview() {
             onOpenAuth = {},
             onClearAuthError = {},
             onLogin = { _, _ -> },
-            onRegister = { _, _, _, _, _ -> },
+            onRegister = { _, _, _, _ -> },
             onDemoSignIn = {},
             onSignOut = {},
             onOpenAssistant = {},
             onFinishAssistantCapture = {},
             onAddAssistantCandidate = {},
-            onCloseModal = {}
+            onCloseModal = {},
+            presentationMode = true
         )
     }
 }

@@ -19,8 +19,22 @@ data class AuthSession(
     val demoProfileKey: String? = null,
     val userNumericId: String? = null,
     val partnerId: String? = null,
-    val username: String? = null
+    val username: String? = null,
+    val refreshExpiresAtEpochMillis: Long? = null
 ) {
     val isAuthenticated: Boolean
         get() = !accessToken.isNullOrBlank()
+
+    /**
+     * Indica si la sesión tiene tokens emitidos por el backend (las sesiones demo locales usan
+     * el prefijo [DEMO_ACCESS_TOKEN_PREFIX] y no se pueden refrescar).
+     */
+    val hasRemoteTokens: Boolean
+        get() = !accessToken.isNullOrBlank() &&
+            !refreshToken.isNullOrBlank() &&
+            !accessToken.startsWith(DEMO_ACCESS_TOKEN_PREFIX)
+
+    companion object {
+        const val DEMO_ACCESS_TOKEN_PREFIX = "karsys_jwt_"
+    }
 }
