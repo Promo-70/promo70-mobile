@@ -56,8 +56,11 @@ class KarsysQuotesApiTest {
               "quoteExpired": $expired,
               "confirmedAt": null,
               "exchangeRateVes": "948.966400",
-              "totalUsd": "64.00",
-              "totalVes": "60733.85",
+              "subtotalUsd": "64.00",
+              "taxTotalUsd": "10.24",
+              "taxTotalVes": "9717.42",
+              "totalUsd": "74.24",
+              "totalVes": "70451.27",
               "saleLines": [
                 {
                   "qty": "2",
@@ -65,6 +68,9 @@ class KarsysQuotesApiTest {
                   "unitPriceVes": "30366.92",
                   "subtotalUsd": "64.00",
                   "subtotalVes": "60733.85",
+                  "taxPct": "16",
+                  "taxAmountUsd": "10.24",
+                  "taxAmountVes": "9717.42",
                   "product": {
                     "publicId": "$PRODUCT_ID",
                     "name": "Pastillas de freno delanteras Toyota Corolla",
@@ -95,6 +101,10 @@ class KarsysQuotesApiTest {
         assertEquals(QUOTE_ID, quote.publicId)
         assertEquals("COT-1001", quote.orderNumber)
         assertEquals(QuoteStatus.ACTIVE, quote.status)
+        assertEquals("64.00", quote.subtotalUsd)
+        assertEquals("10.24", quote.taxTotalUsd)
+        assertEquals("9717.42", quote.taxTotalVes)
+        assertTrue(quote.hasTax)
         val body = server.takeRequest().sentBody()
         val input = Json.parseToJsonElement(body).jsonObject["variables"]!!.jsonObject["input"]!!.jsonObject
         assertFalse(input.toString().contains("unitPrice"))
@@ -116,7 +126,7 @@ class KarsysQuotesApiTest {
     }
 
     @Test
-    fun myQuotes_parsesLinesWithoutCost() = runTest {
+    fun myQuotes_parsesLinesAndTaxBreakdownWithoutCost() = runTest {
         server.enqueue(
             MockResponse(
                 code = 200,
@@ -127,10 +137,21 @@ class KarsysQuotesApiTest {
         val quotes = api.myQuotes(baseUrl, "token-1")
 
         assertEquals(1, quotes.size)
-        assertEquals(PRODUCT_ID, quotes.first().lines.first().productPublicId)
-        assertEquals("04465-02220", quotes.first().lines.first().oemCode)
+        val quote = quotes.first()
+        assertEquals("64.00", quote.effectiveSubtotalUsd)
+        assertEquals("10.24", quote.taxTotalUsd)
+        assertEquals("74.24", quote.totalUsd)
+        val line = quote.lines.first()
+        assertEquals(PRODUCT_ID, line.productPublicId)
+        assertEquals("04465-02220", line.oemCode)
+        assertEquals("16", line.taxPct)
+        assertEquals("10.24", line.taxAmountUsd)
+        assertEquals("9717.42", line.taxAmountVes)
+        assertTrue(line.hasTax)
         val body = server.takeRequest().sentBody()
         assertFalse(body.contains("costUsd"))
+        assertTrue(body.contains("taxTotalUsd"))
+        assertTrue(body.contains("taxPct"))
         assertTrue(body.contains("product { publicId name oemCode }") || body.contains("publicId name oemCode"))
     }
 

@@ -146,6 +146,16 @@ fun QuoteDetailModalSheet(
                     fontSize = 12.sp,
                     color = KarsysTextSecondary
                 )
+                val taxLineLabel = if (line.hasTax) {
+                    "Impuesto (${line.taxPct}%): ${BimonetaryCalculator.formatUsd(line.taxAmountUsd)} · ${line.taxAmountVes} VES"
+                } else {
+                    "Exento de impuesto"
+                }
+                Text(
+                    text = taxLineLabel,
+                    fontSize = 11.5.sp,
+                    color = KarsysTextSecondary
+                )
             }
         }
         QuoteActions(
@@ -217,7 +227,21 @@ private fun QuoteHeader(quote: Quote) {
         )
     }
     Text(
-        text = "${BimonetaryCalculator.formatUsd(quote.totalUsd)} · ${quote.totalVes} VES",
+        text = "Subtotal ${BimonetaryCalculator.formatUsd(quote.effectiveSubtotalUsd)} · ${quote.effectiveSubtotalVes} VES",
+        fontSize = 11.5.sp,
+        color = KarsysTextSecondary
+    )
+    Text(
+        text = if (quote.hasTax) {
+            "Impuestos ${BimonetaryCalculator.formatUsd(quote.taxTotalUsd)} · ${quote.taxTotalVes} VES"
+        } else {
+            "Impuestos ${BimonetaryCalculator.formatUsd("0.00")} (Exento)"
+        },
+        fontSize = 11.5.sp,
+        color = KarsysTextSecondary
+    )
+    Text(
+        text = "Total ${BimonetaryCalculator.formatUsd(quote.totalUsd)} · ${quote.totalVes} VES",
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
         color = KarsysBlack

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -38,7 +40,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.promo70.domain.BimonetaryCalculator
+import com.example.promo70.model.CustomerOrderStatus
 import com.example.promo70.model.OrderSyncStatus
+import com.example.promo70.model.PurchaseHistoryItem
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
 import com.example.promo70.model.SavedVehicle
@@ -290,15 +294,19 @@ private fun SavedVehicleCard(
 }
 
 /**
- * Contenido de la pestaña 3: Repetir compras anteriores.
+ * Contenido de la pestaña 3: Repetir compras anteriores (`GC-06`).
  */
 @Composable
 fun RepeatTabContent(
     uiState: KarsysClientUiState,
     onOpenAuth: () -> Unit,
     onRepeatPurchase: (String) -> Unit,
+    onRefreshRemoteHistory: () -> Unit = {},
+    onOpenRepeatPurchaseDraft: (PurchaseHistoryItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val remoteHistory = uiState.remoteRepeatHistoryState
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
@@ -316,7 +324,25 @@ fun RepeatTabContent(
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                SectionCountPill(text = "Recompra rápida")
+                if (!uiState.isGuest && !uiState.isOffline) {
+                    Surface(
+                        onClick = onRefreshRemoteHistory,
+                        enabled = !remoteHistory.isLoading,
+                        shape = RoundedCornerShape(999.dp),
+                        color = KarsysSurfacePrimarySoft,
+                        border = BorderStroke(1.dp, KarsysBorderPrimary)
+                    ) {
+                        Text(
+                            text = if (remoteHistory.isLoading) "Actualizando…" else "Actualizar",
+                            color = KarsysTurquoise,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    SectionCountPill(text = "Recompra rápida")
+                }
             }
         }
 
@@ -330,19 +356,72 @@ fun RepeatTabContent(
                     icon = { RepeatCycleIcon(tint = KarsysTurquoise, size = 23.dp) }
                 )
             }
-        } else if (uiState.repeatHistory.isEmpty()) {
-            item {
-                DashedEmptyStateCard(
-                    message = "Aún no tienes compras anteriores en tu historial para repetir."
-                )
-            }
         } else {
-            items(uiState.repeatHistory, key = { it.id }) { record ->
-                RepeatHistoryCard(
-                    record = record,
-                    currentBcvRate = uiState.currentBcvRate,
-                    onRepeat = { onRepeatPurchase(record.id) }
-                )
+            if (remoteHistory.fromCache && !remoteHistory.updatedAtLabel.isNullOrBlank()) {
+                item {
+                    OrderInfoNoteBox(
+                        text = "Mostrando historial en caché · Actualizado: ${remoteHistory.updatedAtLabel}",
+                        containerColor = KarsysSurfaceSubtle,
+                        borderColor = KarsysBorderHairline,
+                        textColor = KarsysTextSecondary
+                    )
+                }
+            }
+
+            if (!remoteHistory.errorMessage.isNullOrBlank()) {
+                item {
+                    KarsysErrorBanner(message = remoteHistory.errorMessage)
+                }
+            }
+
+            if (remoteHistory.isLoading && remoteHistory.items.isEmpty() && uiState.repeatHistory.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = KarsysTurquoise, strokeWidth = 2.5.dp)
+                    }
+                }
+            } else if (remoteHistory.items.isEmpty() && uiState.repeatHistory.isEmpty()) {
+                item {
+                    DashedEmptyStateCard(
+                        message = "Aún no tienes compras anteriores en tu historial para repetir."
+                    )
+                }
+            } else {
+                if (remoteHistory.items.isNotEmpty()) {
+                    items(remoteHistory.items, key = { "remote-${it.productId}" }) { item ->
+                        RemotePurchaseHistoryCard(
+                            item = item,
+                            isOffline = uiState.isOffline,
+                            onOpenRepeatDraft = { onOpenRepeatPurchaseDraft(item) }
+                        )
+                    }
+                }
+
+                if (uiState.repeatHistory.isNotEmpty()) {
+                    if (remoteHistory.items.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Historial local en dispositivo",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = KarsysTextSecondary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                    items(uiState.repeatHistory, key = { it.id }) { record ->
+                        RepeatHistoryCard(
+                            record = record,
+                            currentBcvRate = uiState.currentBcvRate,
+                            onRepeat = { onRepeatPurchase(record.id) }
+                        )
+                    }
+                }
             }
         }
 
@@ -443,7 +522,7 @@ private fun RepeatHistoryCard(
 }
 
 /**
- * Contenido de la pestaña 4: Mis Pedidos (con trazabilidad de estado, tasa BCV congelada y UUIDv7).
+ * Contenido de la pestaña 4: Mis Pedidos (seguimiento en línea `GC-08`/`GC-09` y pedidos locales).
  */
 @Composable
 fun OrdersTabContent(
@@ -451,8 +530,15 @@ fun OrdersTabContent(
     onOpenAuth: () -> Unit,
     onOpenCartCheckout: () -> Unit,
     onCancelOrder: (Int) -> Unit,
+    onRefreshRemoteOrders: () -> Unit = {},
+    onSelectRemoteOrderFilter: (CustomerOrderStatus?) -> Unit = {},
+    onOpenRemoteOrderDetail: (String) -> Unit = {},
+    onCancelRemoteOrder: (publicId: String, orderNumber: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val remoteOrders = uiState.remoteOrdersState
+    val totalCount = remoteOrders.orders.size + uiState.orders.size
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
@@ -470,12 +556,34 @@ fun OrdersTabContent(
                     fontWeight = FontWeight.ExtraBold,
                     color = KarsysBlack
                 )
-                val countLabel = if (uiState.isGuest) {
-                    "Invitado"
-                } else {
-                    "${uiState.orders.size} ${if (uiState.orders.size == 1) "pedido" else "pedidos"}"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!uiState.isGuest && !uiState.isOffline) {
+                        Surface(
+                            onClick = onRefreshRemoteOrders,
+                            enabled = !remoteOrders.isLoading,
+                            shape = RoundedCornerShape(999.dp),
+                            color = KarsysSurfacePrimarySoft,
+                            border = BorderStroke(1.dp, KarsysBorderPrimary)
+                        ) {
+                            Text(
+                                text = if (remoteOrders.isLoading) "Actualizando…" else "Actualizar",
+                                color = KarsysTurquoise,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    val countLabel = if (uiState.isGuest) {
+                        "Invitado"
+                    } else {
+                        "$totalCount ${if (totalCount == 1) "pedido" else "pedidos"}"
+                    }
+                    SectionCountPill(text = countLabel)
                 }
-                SectionCountPill(text = countLabel)
             }
         }
 
@@ -494,18 +602,111 @@ fun OrdersTabContent(
                     icon = { OrdersBagIcon(tint = KarsysTurquoise, size = 23.dp) }
                 )
             }
-        } else if (uiState.orders.isEmpty()) {
-            item {
-                DashedEmptyStateCard(
-                    message = "Aún no tienes pedidos activos.\nAgrega repuestos desde el catálogo para comprar."
-                )
-            }
         } else {
-            items(uiState.orders, key = { it.publicId }) { order ->
-                SalesOrderCard(
-                    order = order,
-                    onCancelClick = { onCancelOrder(order.sequenceNumber) }
-                )
+            if (remoteOrders.orders.isNotEmpty() || remoteOrders.statusFilter != null) {
+                item {
+                    val filterOptions: List<CustomerOrderStatus?> = listOf(null) + CustomerOrderStatus.entries
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(filterOptions) { status ->
+                            val selected = remoteOrders.statusFilter == status
+                            Surface(
+                                onClick = { onSelectRemoteOrderFilter(status) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) KarsysTurquoise else KarsysWhite,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) KarsysTurquoise else KarsysBorderDefault
+                                )
+                            ) {
+                                Text(
+                                    text = status?.displayLabel ?: "Todos",
+                                    color = if (selected) KarsysWhite else KarsysBlack,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (remoteOrders.fromCache && !remoteOrders.updatedAtLabel.isNullOrBlank()) {
+                item {
+                    OrderInfoNoteBox(
+                        text = "Mostrando pedidos en caché · Actualizado: ${remoteOrders.updatedAtLabel}",
+                        containerColor = KarsysSurfaceSubtle,
+                        borderColor = KarsysBorderHairline,
+                        textColor = KarsysTextSecondary
+                    )
+                }
+            }
+
+            if (!remoteOrders.errorMessage.isNullOrBlank()) {
+                item {
+                    KarsysErrorBanner(message = remoteOrders.errorMessage)
+                }
+            }
+
+            if (remoteOrders.isLoading && remoteOrders.orders.isEmpty() && uiState.orders.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = KarsysTurquoise, strokeWidth = 2.5.dp)
+                    }
+                }
+            } else if (remoteOrders.orders.isEmpty() && uiState.orders.isEmpty()) {
+                item {
+                    DashedEmptyStateCard(
+                        message = "Aún no tienes pedidos activos.\nAgrega repuestos desde el catálogo para comprar."
+                    )
+                }
+            } else {
+                val filteredRemote = remoteOrders.filteredOrders
+                if (remoteOrders.orders.isNotEmpty() && filteredRemote.isEmpty()) {
+                    item {
+                        DashedEmptyStateCard(
+                            message = "No tienes pedidos en estado ${remoteOrders.statusFilter?.displayLabel.orEmpty()}."
+                        )
+                    }
+                } else {
+                    items(filteredRemote, key = { "remote-${it.publicId}" }) { order ->
+                        RemoteOrderCard(
+                            order = order,
+                            isBusy = remoteOrders.busyOrderPublicId == order.publicId,
+                            isOffline = uiState.isOffline,
+                            onOpenDetail = { onOpenRemoteOrderDetail(order.publicId) },
+                            onCancelClick = { onCancelRemoteOrder(order.publicId, order.orderNumber) }
+                        )
+                    }
+                }
+
+                if (uiState.orders.isNotEmpty()) {
+                    if (remoteOrders.orders.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Pedidos locales en dispositivo",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = KarsysTextSecondary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                    items(uiState.orders, key = { it.publicId }) { order ->
+                        SalesOrderCard(
+                            order = order,
+                            onCancelClick = { onCancelOrder(order.sequenceNumber) }
+                        )
+                    }
+                }
             }
         }
 

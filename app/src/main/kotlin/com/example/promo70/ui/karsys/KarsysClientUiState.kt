@@ -3,6 +3,7 @@ package com.example.promo70.ui.karsys
 import com.example.promo70.BuildConfig
 import com.example.promo70.data.remote.catalog.ProductPriceDto
 import com.example.promo70.data.remote.catalog.VehicleOptionDto
+import com.example.promo70.data.remote.orders.OrderLineInputRequest
 import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.domain.BimonetaryCalculator
 import com.example.promo70.domain.PermissionSet
@@ -10,11 +11,17 @@ import com.example.promo70.model.ActiveVehicleFilter
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.CartItem
+import com.example.promo70.model.CustomerOrder
+import com.example.promo70.model.CustomerOrderPaymentStatus
+import com.example.promo70.model.CustomerOrderStatus
 import com.example.promo70.model.CustomerProfile
+import com.example.promo70.model.CustomerReceipt
 import com.example.promo70.model.DeliveryMode
+import com.example.promo70.model.OrderDraft
 import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.PurchaseHistoryItem
 import com.example.promo70.model.Quote
 import com.example.promo70.model.RepeatPurchaseRecord
 import com.example.promo70.model.SalesOrder
@@ -121,6 +128,68 @@ data class QuotesState(
     val requoteOfferFor: String? = null
 )
 
+/** Lista remota y filtro de estado de pedidos en línea del cliente (`GC-08` / `GC-09`). */
+data class RemoteOrdersState(
+    val orders: List<CustomerOrder> = emptyList(),
+    val statusFilter: CustomerOrderStatus? = null,
+    val updatedAtLabel: String? = null,
+    val fromCache: Boolean = false,
+    val isLoading: Boolean = false,
+    val busyOrderPublicId: String? = null,
+    val errorMessage: String? = null
+) {
+    /** Pedidos filtrados según la etapa seleccionada en la pestaña Pedidos. */
+    val filteredOrders: List<CustomerOrder>
+        get() = statusFilter?.let { filter ->
+            orders.filter { it.status == filter }
+        } ?: orders
+}
+
+/** Estado del detalle abierto de un pedido remoto y su comprobante FC (`GC-08`, `AF-06`). */
+data class OrderDetailState(
+    val order: CustomerOrder? = null,
+    val isLoading: Boolean = false,
+    val isCancelling: Boolean = false,
+    val receipt: CustomerReceipt? = null,
+    val isLoadingReceipt: Boolean = false,
+    val receiptErrorMessage: String? = null
+)
+
+/** Estado del historial de productos comprados en backend para la pestaña Repetir (`GC-06`). */
+data class RemoteRepeatHistoryState(
+    val items: List<PurchaseHistoryItem> = emptyList(),
+    val updatedAtLabel: String? = null,
+    val fromCache: Boolean = false,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+/** Estado del borrador valorizado (`orderDraft`) y confirmación (`placeOrder`) para recompra (`GC-05`, `GC-06`). */
+data class RepeatDraftCheckoutState(
+    val sourceTitle: String = "",
+    val requestedLines: List<OrderLineInputRequest> = emptyList(),
+    val pendingOrderPublicId: String? = null,
+    val draft: OrderDraft? = null,
+    val isLoadingDraft: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val deliveryMode: DeliveryMode = DeliveryMode.STORE_PICKUP,
+    val deliveryAddress: String = "",
+    val authorizedReceiver: String = "",
+    val fieldErrors: Map<String, String> = emptyMap(),
+    val errorMessage: String? = null
+)
+
+/** Estado de confirmación de entrega al convertir una cotización mediante `placeOrder(quotePublicId)`. */
+data class QuoteConvertCheckoutState(
+    val quotePublicId: String,
+    val orderNumber: String,
+    val deliveryMode: DeliveryMode = DeliveryMode.STORE_PICKUP,
+    val deliveryAddress: String = "",
+    val authorizedReceiver: String = "",
+    val fieldErrors: Map<String, String> = emptyMap(),
+    val isSubmitting: Boolean = false
+)
+
 data class PartPriceState(
     val partId: String,
     val quantity: Int = 1,
@@ -168,6 +237,10 @@ sealed interface KarsysActiveModal {
         val confirmedProductId: String? = null
     ) : KarsysActiveModal
     data class CancelOrder(val sequenceNumber: Int) : KarsysActiveModal
+    data class RemoteOrderDetail(val publicId: String) : KarsysActiveModal
+    data class CancelRemoteOrder(val publicId: String, val orderNumber: String) : KarsysActiveModal
+    data object RepeatOrderDraft : KarsysActiveModal
+    data class ConvertQuoteCheckout(val quotePublicId: String) : KarsysActiveModal
     data object ServerConfig : KarsysActiveModal
     data class PartDetail(val partId: String) : KarsysActiveModal
     data object Quotes : KarsysActiveModal
@@ -240,7 +313,12 @@ data class KarsysClientUiState(
     val quotesEnabled: Boolean = BuildConfig.FEATURE_QUOTES,
     val quotesState: QuotesState = QuotesState(),
     val pendingQuotePublicId: String? = null,
-    val pendingQuotePartId: String? = null
+    val pendingQuotePartId: String? = null,
+    val remoteOrdersState: RemoteOrdersState = RemoteOrdersState(),
+    val orderDetailState: OrderDetailState? = null,
+    val remoteRepeatHistoryState: RemoteRepeatHistoryState = RemoteRepeatHistoryState(),
+    val repeatDraftCheckout: RepeatDraftCheckoutState? = null,
+    val quoteConvertCheckout: QuoteConvertCheckoutState? = null
 ) {
     val isOffline: Boolean
         get() = !isNetworkConnected
@@ -403,10 +481,15 @@ data class KarsysClientUiState(
         get() = if (isGuest) {
             0
         } else {
-            orders.count {
+            val localAttention = orders.count {
                 it.status == OrderSyncStatus.PENDING_OFFLINE ||
                     it.status == OrderSyncStatus.PENDING_CONFLICT
             }
+            val remoteAttention = remoteOrdersState.orders.count {
+                it.status != CustomerOrderStatus.CANCELLED &&
+                    it.paymentStatus == CustomerOrderPaymentStatus.REJECTED
+            }
+            localAttention + remoteAttention
         }
 
     val catalogSectionHeading: String

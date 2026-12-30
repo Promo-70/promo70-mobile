@@ -104,8 +104,9 @@ class KarsysQuotesApi(
     companion object {
         private const val QUOTE_FIELDS =
             "publicId orderNumber status validUntil quoteExpired confirmedAt " +
-                "exchangeRateVes totalUsd totalVes " +
+                "exchangeRateVes subtotalUsd taxTotalUsd taxTotalVes totalUsd totalVes " +
                 "saleLines { qty unitPriceUsd unitPriceVes subtotalUsd subtotalVes " +
+                "taxPct taxAmountUsd taxAmountVes " +
                 "product { publicId name oemCode } }"
 
         private val REQUEST_QUOTE_MUTATION = """

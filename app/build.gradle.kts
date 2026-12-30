@@ -59,8 +59,8 @@ android {
     applicationId = "com.example.promo70"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.0.2"
+    versionCode = 3
+    versionName = "1.0.3"
     buildConfigField("String", "REMOTE_API_BASE_URL", asBuildConfigString(remoteApiBaseUrl))
     buildConfigField("String", "DEMO_ACCOUNT_PASSWORD", asBuildConfigString(demoAccountPassword))
     buildConfigField("boolean", "FEATURE_PUBLIC_CATALOG", resolveLocalConfig("KARSYS_FEATURE_PUBLIC_CATALOG", "false"))

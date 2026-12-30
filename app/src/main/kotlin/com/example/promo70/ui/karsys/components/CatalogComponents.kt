@@ -886,6 +886,12 @@ fun PartCatalogCard(
                                     color = KarsysTextSecondary
                                 )
                             }
+                            Text(
+                                text = "Sin impuestos",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = KarsysTextMuted
+                            )
                         }
 
                         if (!showCartActions) {

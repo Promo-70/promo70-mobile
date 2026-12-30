@@ -773,35 +773,53 @@ fun QuickOrderModalSheet(
             }
         }
 
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = "Total estimado",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = KarsysBlack
-            )
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = uiState.formattedTotalCartUsd,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = KarsysBlack
-                )
-                val vesTotal = uiState.formattedTotalCartVes
-                val rate = uiState.currentBcvRate
-                if (vesTotal != null && rate != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$vesTotal VES · BCV ${BimonetaryCalculator.formatBcvRate(rate)}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "Subtotal estimado",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = KarsysBlack
+                    )
+                    Text(
+                        text = "Precios base sin impuestos",
+                        fontSize = 11.sp,
                         color = KarsysTextSecondary
                     )
                 }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = uiState.formattedTotalCartUsd,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = KarsysBlack
+                    )
+                    val vesTotal = uiState.formattedTotalCartVes
+                    val rate = uiState.currentBcvRate
+                    if (vesTotal != null && rate != null) {
+                        Text(
+                            text = "$vesTotal VES · BCV ${BimonetaryCalculator.formatBcvRate(rate)}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KarsysTextSecondary
+                        )
+                    }
+                }
             }
+            Text(
+                text = "Los impuestos aplicables por repuesto se calculan y desglosan al cotizar o confirmar tu pedido.",
+                fontSize = 11.sp,
+                color = KarsysTextMuted,
+                lineHeight = 14.5.sp
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3017,6 +3035,12 @@ fun PartDetailModalSheet(
                         color = KarsysTextSecondary
                     )
                 }
+                Text(
+                    text = "Precio base sin impuestos · el impuesto aplicable se desglosa al cotizar o confirmar.",
+                    fontSize = 11.sp,
+                    color = KarsysTextMuted,
+                    lineHeight = 14.5.sp
+                )
             }
         }
 

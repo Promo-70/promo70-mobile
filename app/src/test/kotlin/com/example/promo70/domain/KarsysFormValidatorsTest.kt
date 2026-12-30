@@ -222,5 +222,49 @@ class KarsysFormValidatorsTest {
             KarsysFormValidators.FIELD_PHONE,
             KarsysFormValidators.normalizeProfileField("telephone")
         )
+        assertEquals(
+            KarsysFormValidators.FIELD_ADDRESS,
+            KarsysFormValidators.normalizeOrderField("deliveryAddress")
+        )
+        assertEquals(
+            KarsysFormValidators.FIELD_AUTHORIZED_RECEIVER,
+            KarsysFormValidators.normalizeOrderField("authorizedReceiver")
+        )
+    }
+
+    @Test
+    fun validateDeliveryDetails_requiresAddressAndReceiverOnlyForDispatch() {
+        assertTrue(
+            KarsysFormValidators.validateDeliveryDetails(DeliveryMode.STORE_PICKUP, "", "").isEmpty()
+        )
+
+        val missingBoth = KarsysFormValidators.validateDeliveryDetails(DeliveryMode.DISPATCH, "", "")
+        assertEquals(
+            setOf(
+                KarsysFormValidators.FIELD_ADDRESS,
+                KarsysFormValidators.FIELD_AUTHORIZED_RECEIVER
+            ),
+            missingBoth.keys
+        )
+
+        val tooLong = KarsysFormValidators.validateDeliveryDetails(
+            deliveryMode = DeliveryMode.DISPATCH,
+            address = "A".repeat(501),
+            authorizedReceiver = "B".repeat(151)
+        )
+        assertEquals(
+            setOf(
+                KarsysFormValidators.FIELD_ADDRESS,
+                KarsysFormValidators.FIELD_AUTHORIZED_RECEIVER
+            ),
+            tooLong.keys
+        )
+
+        val valid = KarsysFormValidators.validateDeliveryDetails(
+            deliveryMode = DeliveryMode.DISPATCH,
+            address = "Av. Lara con Calle 5, Barquisimeto",
+            authorizedReceiver = "Carlos Mendoza"
+        )
+        assertTrue(valid.isEmpty())
     }
 }
