@@ -23,6 +23,9 @@ import com.example.promo70.data.remote.assistant.toResponse
 import com.example.promo70.data.remote.auth.AuthPayloadDto
 import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.remote.auth.MeDto
+import com.example.promo70.data.remote.orders.KarsysOrdersApi
+import com.example.promo70.data.remote.orders.OrderLineInputRequest
+import com.example.promo70.data.remote.orders.PlaceOrderRequest
 import com.example.promo70.data.remote.profile.KarsysProfileApi
 import com.example.promo70.data.remote.profile.MyPartnerDto
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
@@ -30,6 +33,12 @@ import com.example.promo70.data.remote.quotes.KarsysQuotesApi
 import com.example.promo70.data.remote.quotes.QuoteLineRequest
 import com.example.promo70.domain.PermissionSet
 import com.example.promo70.domain.UuidV7Generator
+import com.example.promo70.model.CustomerOrder
+import com.example.promo70.model.CustomerOrdersSnapshot
+import com.example.promo70.model.CustomerReceipt
+import com.example.promo70.model.OrderDraft
+import com.example.promo70.model.PlacedOrderSummary
+import com.example.promo70.model.PurchaseHistorySnapshot
 import com.example.promo70.model.Quote
 import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.model.AccountType
@@ -168,6 +177,27 @@ interface KarsysClientRepository {
 
     /** Recotiza a precios de hoy. Genera un `newPublicId` UUIDv7 nuevo. */
     suspend fun requote(publicId: String): Result<Quote>
+
+    /** Lista los pedidos en línea del cliente (`GC-08`). Sin conexión devuelve la caché local. */
+    suspend fun loadMyOrders(status: String? = null): Result<CustomerOrdersSnapshot>
+
+    /** Consulta el detalle actualizado de un pedido propio (`GC-08`). */
+    suspend fun loadMyOrder(publicId: String): Result<CustomerOrder>
+
+    /** Cancela un pedido propio sin envío ni pago verificado (`GC-09`). */
+    suspend fun cancelMyOrder(publicId: String): Result<CustomerOrder>
+
+    /** Obtiene el comprobante interno FC de una venta del cliente (`AF-06`). */
+    suspend fun loadMyReceipt(salePublicId: String): Result<CustomerReceipt>
+
+    /** Lista el historial de repuestos comprados para recompra rápida (`GC-06`). */
+    suspend fun loadMyPurchaseHistory(): Result<PurchaseHistorySnapshot>
+
+    /** Calcula disponibilidad, precios vigentes e impuestos de un borrador de pedido (`GC-06`). */
+    suspend fun loadOrderDraft(lines: List<OrderLineInputRequest>): Result<OrderDraft>
+
+    /** Confirma un pedido en línea desde líneas o desde una cotización vigente (`GC-05`). */
+    suspend fun placeOrder(request: PlaceOrderRequest): Result<PlacedOrderSummary>
 }
 
 /**
@@ -225,6 +255,7 @@ class DefaultKarsysClientRepository(
     private val publicCatalogSource: PublicCatalogSource? = null,
     private val quotesApi: KarsysQuotesApi? = null,
     private val assistantApi: KarsysAssistantApi? = null,
+    private val ordersApi: KarsysOrdersApi? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : KarsysClientRepository {
 
@@ -240,6 +271,8 @@ class DefaultKarsysClientRepository(
     private val inMemoryPendingPartners = mutableMapOf<String, PendingPartnerDetails>()
     private val inMemoryProfiles = mutableMapOf<String, CachedProfile>()
     private val inMemoryQuotes = mutableMapOf<String, QuotesSnapshot>()
+    private val inMemoryOrders = mutableMapOf<String, CustomerOrdersSnapshot>()
+    private val inMemoryPurchaseHistory = mutableMapOf<String, PurchaseHistorySnapshot>()
     private var inMemoryServerUrl: String = KarsysGraphQlClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
     private var cachedRateSnapshot: RateSnapshot? = null
     private var lastAssistantAskUsedSession: Boolean = false
@@ -756,6 +789,206 @@ class DefaultKarsysClientRepository(
         }.onSuccess { upsertCachedQuote(it, prepend = true) }
     }
 
+    override suspend fun loadMyOrders(status: String?): Result<CustomerOrdersSnapshot> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val orders = withSession { token ->
+                api.myOrders(
+                    baseUrl = getServerBaseUrl(),
+                    accessToken = token ?: error("Sin sesión remota."),
+                    status = status
+                )
+            }
+            val snapshot = CustomerOrdersSnapshot(orders, nowMillis(), fromCache = false)
+            if (status.isNullOrBlank()) {
+                writeCachedOrders(userId, snapshot)
+            }
+            Result.success(snapshot)
+        } catch (error: KarsysNetworkException) {
+            val cached = readCachedOrders(userId)
+            if (cached != null) {
+                val filtered = if (status.isNullOrBlank()) {
+                    cached.orders
+                } else {
+                    cached.orders.filter { it.status.name.equals(status, ignoreCase = true) }
+                }
+                Result.success(cached.copy(orders = filtered, fromCache = true))
+            } else {
+                Result.failure(error)
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadMyOrder(publicId: String): Result<CustomerOrder> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val order = withSession { token ->
+                api.myOrder(getServerBaseUrl(), token ?: error("Sin sesión remota."), publicId)
+            }
+            upsertCachedOrder(userId, order)
+            Result.success(order)
+        } catch (error: KarsysNetworkException) {
+            val cached = readCachedOrders(userId)?.orders?.firstOrNull { it.publicId == publicId }
+            if (cached != null) Result.success(cached) else Result.failure(error)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun cancelMyOrder(publicId: String): Result<CustomerOrder> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val cancelled = withSession { token ->
+                api.cancelMyOrder(getServerBaseUrl(), token ?: error("Sin sesión remota."), publicId)
+            }
+            upsertCachedOrder(userId, cancelled)
+            Result.success(cancelled)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadMyReceipt(salePublicId: String): Result<CustomerReceipt> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        if (currentUserId() == null) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val receipt = withSession { token ->
+                api.myReceipt(getServerBaseUrl(), token ?: error("Sin sesión remota."), salePublicId)
+            }
+            Result.success(receipt)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadMyPurchaseHistory(): Result<PurchaseHistorySnapshot> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        val userId = currentUserId()
+            ?: return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        return try {
+            val items = withSession { token ->
+                api.myPurchaseHistory(getServerBaseUrl(), token ?: error("Sin sesión remota."))
+            }
+            val snapshot = PurchaseHistorySnapshot(items, nowMillis(), fromCache = false)
+            writeCachedPurchaseHistory(userId, snapshot)
+            Result.success(snapshot)
+        } catch (error: KarsysNetworkException) {
+            val cached = readCachedPurchaseHistory(userId)
+            if (cached != null) Result.success(cached.copy(fromCache = true))
+            else Result.failure(error)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun loadOrderDraft(lines: List<OrderLineInputRequest>): Result<OrderDraft> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        if (currentUserId() == null) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val draft = withSession { token ->
+                api.orderDraft(getServerBaseUrl(), token ?: error("Sin sesión remota."), lines)
+            }
+            Result.success(draft)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun placeOrder(request: PlaceOrderRequest): Result<PlacedOrderSummary> {
+        val api = ordersApi
+            ?: return Result.failure(KarsysNetworkException("Fuente remota no configurada."))
+        if (currentUserId() == null) {
+            return Result.failure(IllegalStateException("No hay una sesión remota activa."))
+        }
+        return try {
+            val summary = withSession { token ->
+                api.placeOrder(getServerBaseUrl(), token ?: error("Sin sesión remota."), request)
+            }
+            Result.success(summary)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun upsertCachedOrder(userId: String, order: CustomerOrder) {
+        val current = readCachedOrders(userId)
+        val existing = current?.orders.orEmpty()
+        val updated = if (existing.any { it.publicId == order.publicId }) {
+            existing.map { if (it.publicId == order.publicId) order else it }
+        } else {
+            listOf(order) + existing
+        }
+        writeCachedOrders(
+            userId,
+            CustomerOrdersSnapshot(
+                orders = updated,
+                updatedAtEpochMillis = current?.updatedAtEpochMillis ?: nowMillis(),
+                fromCache = false
+            )
+        )
+    }
+
+    private suspend fun readCachedOrders(userId: String): CustomerOrdersSnapshot? {
+        inMemoryOrders[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[ordersCacheKey(userId)] ?: return null
+        return runCatching {
+            json.decodeFromString(CustomerOrdersSnapshot.serializer(), raw)
+        }.getOrNull()?.also {
+            inMemoryOrders[userId] = it
+        }
+    }
+
+    private suspend fun writeCachedOrders(userId: String, snapshot: CustomerOrdersSnapshot) {
+        inMemoryOrders[userId] = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[ordersCacheKey(userId)] =
+                json.encodeToString(CustomerOrdersSnapshot.serializer(), snapshot)
+        }
+    }
+
+    private suspend fun readCachedPurchaseHistory(userId: String): PurchaseHistorySnapshot? {
+        inMemoryPurchaseHistory[userId]?.let { return it }
+        val store = preferencesDataStore ?: return null
+        val raw = store.data.first()[purchaseHistoryCacheKey(userId)] ?: return null
+        return runCatching {
+            json.decodeFromString(PurchaseHistorySnapshot.serializer(), raw)
+        }.getOrNull()?.also {
+            inMemoryPurchaseHistory[userId] = it
+        }
+    }
+
+    private suspend fun writeCachedPurchaseHistory(
+        userId: String,
+        snapshot: PurchaseHistorySnapshot
+    ) {
+        inMemoryPurchaseHistory[userId] = snapshot
+        val store = preferencesDataStore ?: return
+        store.edit { prefs ->
+            prefs[purchaseHistoryCacheKey(userId)] =
+                json.encodeToString(PurchaseHistorySnapshot.serializer(), snapshot)
+        }
+    }
+
     private suspend fun runQuoteCall(
         block: suspend (KarsysQuotesApi, String) -> Quote
     ): Result<Quote> {
@@ -1063,6 +1296,12 @@ class DefaultKarsysClientRepository(
 
         internal fun quotesCacheKey(userId: String) =
             stringPreferencesKey("karsys_quotes_$userId")
+
+        internal fun ordersCacheKey(userId: String) =
+            stringPreferencesKey("karsys_orders_$userId")
+
+        internal fun purchaseHistoryCacheKey(userId: String) =
+            stringPreferencesKey("karsys_purchase_history_$userId")
 
         private val RATE_CACHE_KEY = stringPreferencesKey("karsys_current_rate")
 

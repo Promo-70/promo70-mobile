@@ -42,6 +42,7 @@ import com.example.promo70.data.remote.assistant.KarsysAssistantApi
 import com.example.promo70.data.remote.auth.KarsysAuthApi
 import com.example.promo70.data.remote.catalog.KarsysCatalogApi
 import com.example.promo70.data.remote.catalog.PublicCatalogSource
+import com.example.promo70.data.remote.orders.KarsysOrdersApi
 import com.example.promo70.data.remote.profile.KarsysProfileApi
 import com.example.promo70.data.remote.quotes.KarsysQuotesApi
 import com.example.promo70.data.repository.DataStoreSessionRepository
@@ -50,8 +51,11 @@ import com.example.promo70.data.repository.KarsysSyntheticCatalog
 import com.example.promo70.model.AccountType
 import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
+import com.example.promo70.model.CustomerOrder
+import com.example.promo70.model.CustomerOrderStatus
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.PartCategory
+import com.example.promo70.model.PurchaseHistoryItem
 import com.example.promo70.ui.karsys.ProfileFormState
 import com.example.promo70.ui.karsys.components.AccountProfileModalSheet
 import com.example.promo70.ui.karsys.components.ActiveVehicleFilterCard
@@ -59,7 +63,9 @@ import com.example.promo70.ui.karsys.components.AddVehicleModalSheet
 import com.example.promo70.ui.karsys.components.AssistantModalSheet
 import com.example.promo70.ui.karsys.components.AuthModalSheet
 import com.example.promo70.ui.karsys.components.CancelOrderModalSheet
+import com.example.promo70.ui.karsys.components.CancelRemoteOrderModalSheet
 import com.example.promo70.ui.karsys.components.CategoryFilterRow
+import com.example.promo70.ui.karsys.components.ConvertQuoteCheckoutModalSheet
 import com.example.promo70.ui.karsys.components.DashedEmptyStateCard
 import com.example.promo70.ui.karsys.components.FloatingQuickCartBar
 import com.example.promo70.ui.karsys.components.KarsysBottomNavigationBar
@@ -72,6 +78,8 @@ import com.example.promo70.ui.karsys.components.PartDetailModalSheet
 import com.example.promo70.ui.karsys.components.QuoteDetailModalSheet
 import com.example.promo70.ui.karsys.components.QuotesModalSheet
 import com.example.promo70.ui.karsys.components.QuickOrderModalSheet
+import com.example.promo70.ui.karsys.components.RemoteOrderDetailModalSheet
+import com.example.promo70.ui.karsys.components.RepeatOrderDraftModalSheet
 import com.example.promo70.ui.karsys.components.RepeatTabContent
 import com.example.promo70.ui.karsys.components.SectionCountPill
 import com.example.promo70.ui.karsys.components.ServerConfigModalSheet
@@ -117,6 +125,7 @@ fun KarsysClientScreen(
             catalogApi = KarsysCatalogApi(graphQlClient),
             publicCatalogSource = PublicCatalogSource(graphQlClient),
             quotesApi = KarsysQuotesApi(graphQlClient),
+            ordersApi = KarsysOrdersApi(graphQlClient),
             assistantApi = KarsysAssistantApi(graphQlClient)
         )
         val connectivityObserver = AndroidNetworkConnectivityObserver(appContext)
@@ -187,9 +196,27 @@ fun KarsysClientScreen(
         onRequestQuote = viewModel::requestQuoteForPart,
         onOpenQuotes = viewModel::openQuotes,
         onOpenQuoteDetail = viewModel::openQuoteDetail,
-        onConvertQuote = viewModel::convertQuote,
+        onConvertQuote = viewModel::openConvertQuoteCheckout,
         onRequoteQuote = viewModel::requoteQuote,
         onDismissRequoteOffer = viewModel::dismissRequoteOffer,
+        onSelectQuoteConvertDeliveryMode = viewModel::selectQuoteConvertDeliveryMode,
+        onQuoteConvertAddressChange = viewModel::updateQuoteConvertDeliveryAddress,
+        onQuoteConvertReceiverChange = viewModel::updateQuoteConvertAuthorizedReceiver,
+        onConfirmQuoteConvert = viewModel::submitConvertQuoteCheckout,
+        onRefreshRemoteOrders = { viewModel.refreshRemoteOrders(silent = false) },
+        onSelectRemoteOrderFilter = viewModel::selectRemoteOrderStatusFilter,
+        onOpenRemoteOrderDetail = viewModel::openRemoteOrderDetail,
+        onLoadReceiptForOpenOrder = viewModel::loadReceiptForOpenOrder,
+        onOpenCancelRemoteOrder = viewModel::openCancelRemoteOrderModal,
+        onConfirmCancelRemoteOrder = viewModel::confirmRemoteOrderCancellation,
+        onRefreshRemoteHistory = { viewModel.refreshRemotePurchaseHistory(silent = false) },
+        onOpenRepeatPurchaseDraft = viewModel::openRepeatPurchaseDraft,
+        onOpenRepeatOrderDraft = viewModel::openRepeatOrderDraft,
+        onUpdateRepeatDraftLineQty = viewModel::updateRepeatDraftLineQuantity,
+        onSelectRepeatDraftDeliveryMode = viewModel::selectRepeatDraftDeliveryMode,
+        onRepeatDraftAddressChange = viewModel::updateRepeatDraftDeliveryAddress,
+        onRepeatDraftReceiverChange = viewModel::updateRepeatDraftAuthorizedReceiver,
+        onConfirmRepeatOrderDraft = viewModel::submitRepeatOrderDraft,
         onClearAllFilters = viewModel::clearAllFilters,
         onOpenPartDetail = viewModel::openPartDetailModal,
         onUpdatePartPriceQuantity = viewModel::updatePartPriceQuantity,
@@ -293,6 +320,24 @@ fun KarsysClientScreenContent(
     onConvertQuote: (String) -> Unit = {},
     onRequoteQuote: (String) -> Unit = {},
     onDismissRequoteOffer: () -> Unit = {},
+    onSelectQuoteConvertDeliveryMode: (DeliveryMode) -> Unit = {},
+    onQuoteConvertAddressChange: (String) -> Unit = {},
+    onQuoteConvertReceiverChange: (String) -> Unit = {},
+    onConfirmQuoteConvert: () -> Unit = {},
+    onRefreshRemoteOrders: () -> Unit = {},
+    onSelectRemoteOrderFilter: (CustomerOrderStatus?) -> Unit = {},
+    onOpenRemoteOrderDetail: (String) -> Unit = {},
+    onLoadReceiptForOpenOrder: (String) -> Unit = {},
+    onOpenCancelRemoteOrder: (publicId: String, orderNumber: String) -> Unit = { _, _ -> },
+    onConfirmCancelRemoteOrder: (String) -> Unit = {},
+    onRefreshRemoteHistory: () -> Unit = {},
+    onOpenRepeatPurchaseDraft: (PurchaseHistoryItem) -> Unit = {},
+    onOpenRepeatOrderDraft: (CustomerOrder) -> Unit = {},
+    onUpdateRepeatDraftLineQty: (productId: String, delta: Int) -> Unit = { _, _ -> },
+    onSelectRepeatDraftDeliveryMode: (DeliveryMode) -> Unit = {},
+    onRepeatDraftAddressChange: (String) -> Unit = {},
+    onRepeatDraftReceiverChange: (String) -> Unit = {},
+    onConfirmRepeatOrderDraft: () -> Unit = {},
     presentationMode: Boolean = false
 ) {
     Scaffold(
@@ -383,7 +428,9 @@ fun KarsysClientScreenContent(
                     RepeatTabContent(
                         uiState = uiState,
                         onOpenAuth = onOpenAuth,
-                        onRepeatPurchase = onRepeatPurchase
+                        onRepeatPurchase = onRepeatPurchase,
+                        onRefreshRemoteHistory = onRefreshRemoteHistory,
+                        onOpenRepeatPurchaseDraft = onOpenRepeatPurchaseDraft
                     )
                 }
                 KarsysBottomTab.ORDERS -> {
@@ -391,7 +438,11 @@ fun KarsysClientScreenContent(
                         uiState = uiState,
                         onOpenAuth = onOpenAuth,
                         onOpenCartCheckout = onOpenQuickOrderModal,
-                        onCancelOrder = onOpenCancelOrder
+                        onCancelOrder = onOpenCancelOrder,
+                        onRefreshRemoteOrders = onRefreshRemoteOrders,
+                        onSelectRemoteOrderFilter = onSelectRemoteOrderFilter,
+                        onOpenRemoteOrderDetail = onOpenRemoteOrderDetail,
+                        onCancelRemoteOrder = onOpenCancelRemoteOrder
                     )
                 }
             }
@@ -547,6 +598,64 @@ fun KarsysClientScreenContent(
                     onDismiss = onCloseModal,
                     onConfirmCancel = onConfirmCancelOrder
                 )
+            }
+        }
+        is KarsysActiveModal.RemoteOrderDetail -> {
+            if (!presentationMode) {
+                val detailState = uiState.orderDetailState
+                if (detailState != null) {
+                    RemoteOrderDetailModalSheet(
+                        detailState = detailState,
+                        isOffline = uiState.isOffline,
+                        onDismiss = onCloseModal,
+                        onLoadReceipt = onLoadReceiptForOpenOrder,
+                        onRepeatOrder = onOpenRepeatOrderDraft,
+                        onRequestCancel = onOpenCancelRemoteOrder
+                    )
+                }
+            }
+        }
+        is KarsysActiveModal.CancelRemoteOrder -> {
+            if (!presentationMode) {
+                CancelRemoteOrderModalSheet(
+                    orderNumber = modal.orderNumber,
+                    isCancelling = uiState.remoteOrdersState.busyOrderPublicId == modal.publicId,
+                    onDismiss = onCloseModal,
+                    onConfirmCancel = { onConfirmCancelRemoteOrder(modal.publicId) }
+                )
+            }
+        }
+        KarsysActiveModal.RepeatOrderDraft -> {
+            if (!presentationMode) {
+                val draftState = uiState.repeatDraftCheckout
+                if (draftState != null) {
+                    RepeatOrderDraftModalSheet(
+                        state = draftState,
+                        isOffline = uiState.isOffline,
+                        onDismiss = onCloseModal,
+                        onUpdateLineQty = onUpdateRepeatDraftLineQty,
+                        onSelectDeliveryMode = onSelectRepeatDraftDeliveryMode,
+                        onAddressChange = onRepeatDraftAddressChange,
+                        onReceiverChange = onRepeatDraftReceiverChange,
+                        onConfirmOrder = onConfirmRepeatOrderDraft
+                    )
+                }
+            }
+        }
+        is KarsysActiveModal.ConvertQuoteCheckout -> {
+            if (!presentationMode) {
+                val checkoutState = uiState.quoteConvertCheckout
+                if (checkoutState != null) {
+                    ConvertQuoteCheckoutModalSheet(
+                        state = checkoutState,
+                        isOffline = uiState.isOffline,
+                        onDismiss = onCloseModal,
+                        onSelectDeliveryMode = onSelectQuoteConvertDeliveryMode,
+                        onAddressChange = onQuoteConvertAddressChange,
+                        onReceiverChange = onQuoteConvertReceiverChange,
+                        onConfirmConvert = onConfirmQuoteConvert
+                    )
+                }
             }
         }
         KarsysActiveModal.Quotes -> {

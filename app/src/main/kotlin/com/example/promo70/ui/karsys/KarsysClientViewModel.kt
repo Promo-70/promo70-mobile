@@ -8,6 +8,8 @@ import com.example.promo70.data.remote.catalog.RemoteVehicleSearchOutcome
 import com.example.promo70.data.remote.catalog.VehicleOptionDto
 import com.example.promo70.data.remote.catalog.VehicleSearchRequest
 import com.example.promo70.data.remote.catalog.toPartItem
+import com.example.promo70.data.remote.orders.OrderLineInputRequest
+import com.example.promo70.data.remote.orders.PlaceOrderRequest
 import com.example.promo70.data.remote.profile.MyPartnerUpdate
 import com.example.promo70.data.repository.DefaultKarsysClientRepository
 import com.example.promo70.data.repository.KarsysClientRepository
@@ -25,6 +27,8 @@ import com.example.promo70.model.AssistantCandidate
 import com.example.promo70.model.AssistantInputMode
 import com.example.promo70.model.AssistantQueryResponse
 import com.example.promo70.model.CartItem
+import com.example.promo70.model.CustomerOrder
+import com.example.promo70.model.CustomerOrderStatus
 import com.example.promo70.model.CustomerProfile
 import com.example.promo70.model.DeliveryMode
 import com.example.promo70.model.ProfileSnapshot
@@ -32,6 +36,7 @@ import com.example.promo70.model.OrderSyncStatus
 import com.example.promo70.model.PartCategory
 import com.example.promo70.data.remote.quotes.QuoteLineRequest
 import com.example.promo70.model.PartItem
+import com.example.promo70.model.PurchaseHistoryItem
 import com.example.promo70.model.Quote
 import com.example.promo70.model.QuotesSnapshot
 import com.example.promo70.model.RepeatPurchaseRecord
@@ -204,6 +209,8 @@ class KarsysClientViewModel(
                         )
                     }
                     refreshProfileIntoState()
+                    launch { refreshRemoteOrdersInternal(silent = true) }
+                    launch { refreshRemotePurchaseHistoryInternal(silent = true) }
                 }
             }
         }
@@ -211,6 +218,13 @@ class KarsysClientViewModel(
 
     fun selectTab(tab: KarsysBottomTab) {
         _uiState.update { it.copy(activeTab = tab) }
+        if (!_uiState.value.isGuest) {
+            when (tab) {
+                KarsysBottomTab.ORDERS -> refreshRemoteOrders(silent = true)
+                KarsysBottomTab.REPEAT -> refreshRemotePurchaseHistory(silent = true)
+                else -> Unit
+            }
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -332,7 +346,10 @@ class KarsysClientViewModel(
                 addVehicleFieldErrors = emptyMap(),
                 deliveryAddressError = null,
                 serverUrlError = null,
-                profileForm = null
+                profileForm = null,
+                orderDetailState = null,
+                repeatDraftCheckout = null,
+                quoteConvertCheckout = null
             )
         }
     }
@@ -478,6 +495,11 @@ class KarsysClientViewModel(
                 rateFromCache = remoteBootstrap?.rate?.fromCache == true,
                 catalogAvailable = remoteBootstrap?.catalogAvailable ?: state.catalogAvailable
             )
+        }
+
+        if (!_uiState.value.isGuest) {
+            refreshRemoteOrdersInternal(silent = true)
+            refreshRemotePurchaseHistoryInternal(silent = true)
         }
     }
 
@@ -1135,6 +1157,164 @@ class KarsysClientViewModel(
         _uiState.update { it.copy(quotesState = it.quotesState.copy(requoteOfferFor = null)) }
     }
 
+    /**
+     * Abre el formulario de entrega (retiro o despacho) para convertir una cotización vigente
+     * mediante `placeOrder(quotePublicId)` (`GC-05`).
+     */
+    fun openConvertQuoteCheckout(quotePublicId: String) {
+        if (!quotesEnabled) return
+        val quote = _uiState.value.quotesState.quotes.firstOrNull { it.publicId == quotePublicId } ?: return
+        val customer = _uiState.value.customer
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.ConvertQuoteCheckout(quotePublicId),
+                quoteConvertCheckout = QuoteConvertCheckoutState(
+                    quotePublicId = quotePublicId,
+                    orderNumber = quote.orderNumber,
+                    deliveryMode = DeliveryMode.STORE_PICKUP,
+                    deliveryAddress = customer?.address.orEmpty(),
+                    authorizedReceiver = customer?.name.orEmpty()
+                )
+            )
+        }
+    }
+
+    fun selectQuoteConvertDeliveryMode(mode: DeliveryMode) {
+        _uiState.update { state ->
+            val current = state.quoteConvertCheckout ?: return@update state
+            state.copy(
+                quoteConvertCheckout = current.copy(
+                    deliveryMode = mode,
+                    fieldErrors = if (mode == DeliveryMode.STORE_PICKUP) emptyMap() else current.fieldErrors
+                )
+            )
+        }
+    }
+
+    fun updateQuoteConvertDeliveryAddress(address: String) {
+        _uiState.update { state ->
+            val current = state.quoteConvertCheckout ?: return@update state
+            state.copy(
+                quoteConvertCheckout = current.copy(
+                    deliveryAddress = address,
+                    fieldErrors = current.fieldErrors - KarsysFormValidators.FIELD_ADDRESS
+                )
+            )
+        }
+    }
+
+    fun updateQuoteConvertAuthorizedReceiver(receiver: String) {
+        _uiState.update { state ->
+            val current = state.quoteConvertCheckout ?: return@update state
+            state.copy(
+                quoteConvertCheckout = current.copy(
+                    authorizedReceiver = receiver,
+                    fieldErrors = current.fieldErrors - KarsysFormValidators.FIELD_AUTHORIZED_RECEIVER
+                )
+            )
+        }
+    }
+
+    fun submitConvertQuoteCheckout() {
+        if (!quotesEnabled) return
+        val checkout = _uiState.value.quoteConvertCheckout ?: return
+        if (checkout.isSubmitting) return
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+
+        val validationErrors = KarsysFormValidators.validateDeliveryDetails(
+            deliveryMode = checkout.deliveryMode,
+            address = checkout.deliveryAddress,
+            authorizedReceiver = checkout.authorizedReceiver
+        )
+        if (validationErrors.isNotEmpty()) {
+            _uiState.update {
+                it.copy(quoteConvertCheckout = checkout.copy(fieldErrors = validationErrors))
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                quoteConvertCheckout = checkout.copy(isSubmitting = true, fieldErrors = emptyMap()),
+                quotesState = it.quotesState.copy(busyQuoteId = checkout.quotePublicId)
+            )
+        }
+
+        viewModelScope.launch {
+            val request = PlaceOrderRequest(
+                quotePublicId = checkout.quotePublicId,
+                deliveryMode = checkout.deliveryMode,
+                deliveryAddress = checkout.deliveryAddress.trim().takeIf { checkout.deliveryMode == DeliveryMode.DISPATCH },
+                authorizedReceiver = checkout.authorizedReceiver.trim().takeIf { checkout.deliveryMode == DeliveryMode.DISPATCH }
+            )
+            val result = repository.placeOrder(request)
+            val error = result.exceptionOrNull()
+            if (error is KarsysGraphQlException && error.requote) {
+                _uiState.update {
+                    it.copy(
+                        activeModal = KarsysActiveModal.Quotes,
+                        quoteConvertCheckout = null,
+                        quotesState = it.quotesState.copy(
+                            busyQuoteId = null,
+                            requoteOfferFor = checkout.quotePublicId
+                        )
+                    )
+                }
+                return@launch
+            }
+            result.fold(
+                onSuccess = { placed ->
+                    _uiState.update {
+                        it.copy(
+                            quoteConvertCheckout = null,
+                            activeModal = KarsysActiveModal.None,
+                            activeTab = KarsysBottomTab.ORDERS,
+                            quotesState = it.quotesState.copy(
+                                busyQuoteId = null,
+                                requoteOfferFor = null
+                            ),
+                            toastMessage = "Pedido ${placed.orderNumber} confirmado desde cotización.",
+                            toastTone = ToastTone.SUCCESS
+                        )
+                    }
+                    launch { refreshQuotesIntoState() }
+                    launch { refreshRemoteOrdersInternal(silent = true) }
+                },
+                onFailure = { failure ->
+                    val uiError = KarsysErrorMapper.map(failure, timeZone)
+                    val mappedField = KarsysFormValidators.normalizeOrderField(uiError.field)
+                    _uiState.update { state ->
+                        val current = state.quoteConvertCheckout
+                        if (current != null && mappedField != null && uiError.code == "VAL-001") {
+                            state.copy(
+                                quoteConvertCheckout = current.copy(
+                                    isSubmitting = false,
+                                    fieldErrors = mapOf(mappedField to uiError.message)
+                                ),
+                                quotesState = state.quotesState.copy(busyQuoteId = null)
+                            )
+                        } else {
+                            state.copy(
+                                quoteConvertCheckout = current?.copy(isSubmitting = false),
+                                quotesState = state.quotesState.copy(busyQuoteId = null),
+                                toastMessage = uiError.message,
+                                toastTone = ToastTone.ERROR
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
     private fun submitQuoteRequest(part: PartItem, partId: String) {
         val quantity = _uiState.value.partPrice?.takeIf { it.partId == partId }?.quantity ?: 1
         val publicId = pendingQuoteIdFor(partId)
@@ -1481,6 +1661,578 @@ class KarsysClientViewModel(
     }
 
     // =========================================================================
+    // Pedidos en Línea, Seguimiento, Cancelación, Comprobante FC y Recompra (GC-05, GC-06, GC-08, GC-09, AF-06)
+    // =========================================================================
+
+    fun refreshRemoteOrders(silent: Boolean = false) {
+        if (_uiState.value.isGuest) return
+        viewModelScope.launch {
+            refreshRemoteOrdersInternal(silent = silent)
+        }
+    }
+
+    fun selectRemoteOrderStatusFilter(status: CustomerOrderStatus?) {
+        _uiState.update {
+            it.copy(remoteOrdersState = it.remoteOrdersState.copy(statusFilter = status))
+        }
+    }
+
+    fun openRemoteOrderDetail(publicId: String) {
+        val cached = _uiState.value.remoteOrdersState.orders.firstOrNull { it.publicId == publicId }
+        val isOffline = _uiState.value.isOffline
+        if (cached == null && isOffline) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión para consultar este pedido.",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.RemoteOrderDetail(publicId),
+                orderDetailState = OrderDetailState(
+                    order = cached,
+                    isLoading = !isOffline
+                )
+            )
+        }
+        if (isOffline) return
+
+        viewModelScope.launch {
+            repository.loadMyOrder(publicId).fold(
+                onSuccess = { fresh ->
+                    _uiState.update { state ->
+                        val activeDetail = state.orderDetailState
+                        state.copy(
+                            remoteOrdersState = state.remoteOrdersState.copy(
+                                orders = upsertRemoteOrder(state.remoteOrdersState.orders, fresh)
+                            ),
+                            orderDetailState = if (state.activeModal == KarsysActiveModal.RemoteOrderDetail(publicId)) {
+                                (activeDetail ?: OrderDetailState()).copy(
+                                    order = fresh,
+                                    isLoading = false
+                                )
+                            } else {
+                                activeDetail
+                            }
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update { state ->
+                        val activeDetail = state.orderDetailState
+                        val keepCached = activeDetail?.order != null
+                        state.copy(
+                            orderDetailState = activeDetail?.copy(isLoading = false),
+                            activeModal = if (keepCached) state.activeModal else KarsysActiveModal.None,
+                            toastMessage = if (keepCached && isUnconfiguredRemoteError(failure)) {
+                                state.toastMessage
+                            } else {
+                                KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                            },
+                            toastTone = if (keepCached && isUnconfiguredRemoteError(failure)) {
+                                state.toastTone
+                            } else {
+                                ToastTone.ERROR
+                            }
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadReceiptForOpenOrder(salePublicId: String) {
+        val currentDetail = _uiState.value.orderDetailState ?: return
+        if (currentDetail.isLoadingReceipt) return
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    orderDetailState = currentDetail.copy(
+                        receiptErrorMessage = "Requiere conexión para consultar el comprobante FC."
+                    )
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                orderDetailState = currentDetail.copy(
+                    isLoadingReceipt = true,
+                    receiptErrorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            repository.loadMyReceipt(salePublicId).fold(
+                onSuccess = { receipt ->
+                    _uiState.update { state ->
+                        val detail = state.orderDetailState ?: return@update state
+                        state.copy(
+                            orderDetailState = detail.copy(
+                                receipt = receipt,
+                                isLoadingReceipt = false,
+                                receiptErrorMessage = null
+                            )
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update { state ->
+                        val detail = state.orderDetailState ?: return@update state
+                        state.copy(
+                            orderDetailState = detail.copy(
+                                isLoadingReceipt = false,
+                                receiptErrorMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openCancelRemoteOrderModal(publicId: String, orderNumber: String) {
+        _uiState.update {
+            it.copy(activeModal = KarsysActiveModal.CancelRemoteOrder(publicId, orderNumber))
+        }
+    }
+
+    fun confirmRemoteOrderCancellation(publicId: String) {
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión para cancelar el pedido.",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                remoteOrdersState = state.remoteOrdersState.copy(busyOrderPublicId = publicId),
+                orderDetailState = state.orderDetailState?.copy(isCancelling = true)
+            )
+        }
+        viewModelScope.launch {
+            repository.cancelMyOrder(publicId).fold(
+                onSuccess = { cancelled ->
+                    _uiState.update { state ->
+                        state.copy(
+                            remoteOrdersState = state.remoteOrdersState.copy(
+                                orders = upsertRemoteOrder(state.remoteOrdersState.orders, cancelled),
+                                busyOrderPublicId = null
+                            ),
+                            orderDetailState = null,
+                            activeModal = KarsysActiveModal.None,
+                            toastMessage = "Pedido ${cancelled.orderNumber} cancelado.",
+                            toastTone = ToastTone.INFO
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update { state ->
+                        state.copy(
+                            remoteOrdersState = state.remoteOrdersState.copy(busyOrderPublicId = null),
+                            orderDetailState = state.orderDetailState?.copy(isCancelling = false),
+                            toastMessage = KarsysErrorMapper.formatUserMessage(failure, timeZone),
+                            toastTone = ToastTone.ERROR
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun refreshRemotePurchaseHistory(silent: Boolean = false) {
+        if (_uiState.value.isGuest) return
+        viewModelScope.launch {
+            refreshRemotePurchaseHistoryInternal(silent = silent)
+        }
+    }
+
+    fun openRepeatPurchaseDraft(item: PurchaseHistoryItem) {
+        val qty = normalizeRepeatQuantity(item.lastQty)
+        openRepeatDraftInternal(
+            sourceTitle = item.name,
+            lines = listOf(OrderLineInputRequest(productId = item.productId, quantity = qty)),
+            initialDeliveryMode = DeliveryMode.STORE_PICKUP,
+            initialAddress = _uiState.value.customer?.address.orEmpty(),
+            initialReceiver = _uiState.value.customer?.name.orEmpty()
+        )
+    }
+
+    fun openRepeatOrderDraft(order: CustomerOrder) {
+        val lines = order.lines.map {
+            OrderLineInputRequest(
+                productId = it.productId,
+                quantity = normalizeRepeatQuantity(it.qty)
+            )
+        }
+        if (lines.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Este pedido no tiene líneas disponibles para repetir.",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+        openRepeatDraftInternal(
+            sourceTitle = "Repetir ${order.orderNumber}",
+            lines = lines,
+            initialDeliveryMode = order.deliveryType,
+            initialAddress = order.deliveryAddress?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.customer?.address.orEmpty(),
+            initialReceiver = order.authorizedReceiver?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.customer?.name.orEmpty()
+        )
+    }
+
+    fun updateRepeatDraftLineQuantity(productId: String, delta: Int) {
+        val current = _uiState.value.repeatDraftCheckout ?: return
+        if (current.isLoadingDraft || current.isSubmitting) return
+        val updatedLines = current.requestedLines.mapNotNull { line ->
+            if (line.productId != productId) {
+                line
+            } else {
+                val numeric = (line.quantity.toBigDecimalOrNull()?.toInt() ?: 1) + delta
+                when {
+                    numeric > 0 -> line.copy(quantity = numeric.toString())
+                    current.requestedLines.size > 1 -> null
+                    else -> line.copy(quantity = "1")
+                }
+            }
+        }
+        if (updatedLines == current.requestedLines) return
+        _uiState.update {
+            it.copy(
+                repeatDraftCheckout = current.copy(
+                    requestedLines = updatedLines,
+                    isLoadingDraft = true,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch { fetchRepeatOrderDraft(updatedLines) }
+    }
+
+    fun selectRepeatDraftDeliveryMode(mode: DeliveryMode) {
+        _uiState.update { state ->
+            val current = state.repeatDraftCheckout ?: return@update state
+            state.copy(
+                repeatDraftCheckout = current.copy(
+                    deliveryMode = mode,
+                    fieldErrors = if (mode == DeliveryMode.STORE_PICKUP) emptyMap() else current.fieldErrors
+                )
+            )
+        }
+    }
+
+    fun updateRepeatDraftDeliveryAddress(address: String) {
+        _uiState.update { state ->
+            val current = state.repeatDraftCheckout ?: return@update state
+            state.copy(
+                repeatDraftCheckout = current.copy(
+                    deliveryAddress = address,
+                    fieldErrors = current.fieldErrors - KarsysFormValidators.FIELD_ADDRESS
+                )
+            )
+        }
+    }
+
+    fun updateRepeatDraftAuthorizedReceiver(receiver: String) {
+        _uiState.update { state ->
+            val current = state.repeatDraftCheckout ?: return@update state
+            state.copy(
+                repeatDraftCheckout = current.copy(
+                    authorizedReceiver = receiver,
+                    fieldErrors = current.fieldErrors - KarsysFormValidators.FIELD_AUTHORIZED_RECEIVER
+                )
+            )
+        }
+    }
+
+    fun submitRepeatOrderDraft() {
+        val checkout = _uiState.value.repeatDraftCheckout ?: return
+        if (checkout.isSubmitting || checkout.isLoadingDraft) return
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión para confirmar el pedido.",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+        val draft = checkout.draft
+        if (draft == null || draft.lines.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    repeatDraftCheckout = checkout.copy(
+                        errorMessage = "No hay repuestos disponibles para confirmar."
+                    )
+                )
+            }
+            return
+        }
+        if (!draft.allInStock) {
+            _uiState.update {
+                it.copy(
+                    repeatDraftCheckout = checkout.copy(
+                        errorMessage = "Ajusta o retira los repuestos sin disponibilidad antes de confirmar."
+                    )
+                )
+            }
+            return
+        }
+
+        val validationErrors = KarsysFormValidators.validateDeliveryDetails(
+            deliveryMode = checkout.deliveryMode,
+            address = checkout.deliveryAddress,
+            authorizedReceiver = checkout.authorizedReceiver
+        )
+        if (validationErrors.isNotEmpty()) {
+            _uiState.update {
+                it.copy(repeatDraftCheckout = checkout.copy(fieldErrors = validationErrors))
+            }
+            return
+        }
+
+        val publicId = checkout.pendingOrderPublicId ?: UuidV7Generator.generate()
+        _uiState.update {
+            it.copy(
+                repeatDraftCheckout = checkout.copy(
+                    pendingOrderPublicId = publicId,
+                    isSubmitting = true,
+                    fieldErrors = emptyMap(),
+                    errorMessage = null
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val request = PlaceOrderRequest(
+                publicId = publicId,
+                lines = draft.lines.map { OrderLineInputRequest(productId = it.productId, quantity = it.qty) },
+                deliveryMode = checkout.deliveryMode,
+                deliveryAddress = checkout.deliveryAddress.trim().takeIf { checkout.deliveryMode == DeliveryMode.DISPATCH },
+                authorizedReceiver = checkout.authorizedReceiver.trim().takeIf { checkout.deliveryMode == DeliveryMode.DISPATCH }
+            )
+            repository.placeOrder(request).fold(
+                onSuccess = { placed ->
+                    _uiState.update {
+                        it.copy(
+                            repeatDraftCheckout = null,
+                            activeModal = KarsysActiveModal.None,
+                            activeTab = KarsysBottomTab.ORDERS,
+                            toastMessage = "Pedido ${placed.orderNumber} confirmado.",
+                            toastTone = ToastTone.SUCCESS
+                        )
+                    }
+                    launch { refreshRemoteOrdersInternal(silent = true) }
+                    launch { refreshRemotePurchaseHistoryInternal(silent = true) }
+                },
+                onFailure = { failure ->
+                    val keepId = failure is KarsysNetworkException
+                    val uiError = KarsysErrorMapper.map(failure, timeZone)
+                    val mappedField = KarsysFormValidators.normalizeOrderField(uiError.field)
+                    _uiState.update { state ->
+                        val current = state.repeatDraftCheckout ?: return@update state
+                        if (mappedField != null && uiError.code == "VAL-001") {
+                            state.copy(
+                                repeatDraftCheckout = current.copy(
+                                    pendingOrderPublicId = if (keepId) publicId else null,
+                                    isSubmitting = false,
+                                    fieldErrors = mapOf(mappedField to uiError.message)
+                                )
+                            )
+                        } else {
+                            state.copy(
+                                repeatDraftCheckout = current.copy(
+                                    pendingOrderPublicId = if (keepId) publicId else null,
+                                    isSubmitting = false,
+                                    errorMessage = uiError.message
+                                ),
+                                toastMessage = uiError.message,
+                                toastTone = ToastTone.ERROR
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    private fun openRepeatDraftInternal(
+        sourceTitle: String,
+        lines: List<OrderLineInputRequest>,
+        initialDeliveryMode: DeliveryMode,
+        initialAddress: String,
+        initialReceiver: String
+    ) {
+        if (_uiState.value.isOffline) {
+            _uiState.update {
+                it.copy(
+                    toastMessage = "Requiere conexión para calcular precios vigentes.",
+                    toastTone = ToastTone.ERROR
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeModal = KarsysActiveModal.RepeatOrderDraft,
+                orderDetailState = null,
+                repeatDraftCheckout = RepeatDraftCheckoutState(
+                    sourceTitle = sourceTitle,
+                    requestedLines = lines,
+                    pendingOrderPublicId = UuidV7Generator.generate(),
+                    isLoadingDraft = true,
+                    deliveryMode = initialDeliveryMode,
+                    deliveryAddress = initialAddress,
+                    authorizedReceiver = initialReceiver
+                )
+            )
+        }
+        viewModelScope.launch { fetchRepeatOrderDraft(lines) }
+    }
+
+    private suspend fun fetchRepeatOrderDraft(lines: List<OrderLineInputRequest>) {
+        repository.loadOrderDraft(lines).fold(
+            onSuccess = { draft ->
+                _uiState.update { state ->
+                    val current = state.repeatDraftCheckout ?: return@update state
+                    state.copy(
+                        repeatDraftCheckout = current.copy(
+                            draft = draft,
+                            isLoadingDraft = false,
+                            errorMessage = null
+                        )
+                    )
+                }
+            },
+            onFailure = { failure ->
+                val message = KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                _uiState.update { state ->
+                    val current = state.repeatDraftCheckout ?: return@update state
+                    state.copy(
+                        repeatDraftCheckout = current.copy(
+                            isLoadingDraft = false,
+                            errorMessage = message
+                        ),
+                        toastMessage = message,
+                        toastTone = ToastTone.ERROR
+                    )
+                }
+            }
+        )
+    }
+
+    private suspend fun refreshRemoteOrdersInternal(silent: Boolean) {
+        _uiState.update {
+            it.copy(remoteOrdersState = it.remoteOrdersState.copy(isLoading = true, errorMessage = null))
+        }
+        repository.loadMyOrders().fold(
+            onSuccess = { snapshot ->
+                _uiState.update {
+                    it.copy(
+                        remoteOrdersState = it.remoteOrdersState.copy(
+                            orders = snapshot.orders,
+                            updatedAtLabel = formatProfileUpdatedAt(snapshot.updatedAtEpochMillis),
+                            fromCache = snapshot.fromCache,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    )
+                }
+            },
+            onFailure = { failure ->
+                if (silent && isUnconfiguredRemoteError(failure)) {
+                    _uiState.update {
+                        it.copy(remoteOrdersState = it.remoteOrdersState.copy(isLoading = false))
+                    }
+                    return@fold
+                }
+                val message = KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                _uiState.update {
+                    it.copy(
+                        remoteOrdersState = it.remoteOrdersState.copy(
+                            isLoading = false,
+                            errorMessage = if (silent) null else message
+                        ),
+                        toastMessage = if (silent) it.toastMessage else message,
+                        toastTone = if (silent) it.toastTone else ToastTone.ERROR
+                    )
+                }
+            }
+        )
+    }
+
+    private suspend fun refreshRemotePurchaseHistoryInternal(silent: Boolean) {
+        _uiState.update {
+            it.copy(
+                remoteRepeatHistoryState = it.remoteRepeatHistoryState.copy(
+                    isLoading = true,
+                    errorMessage = null
+                )
+            )
+        }
+        repository.loadMyPurchaseHistory().fold(
+            onSuccess = { snapshot ->
+                _uiState.update {
+                    it.copy(
+                        remoteRepeatHistoryState = it.remoteRepeatHistoryState.copy(
+                            items = snapshot.items,
+                            updatedAtLabel = formatProfileUpdatedAt(snapshot.updatedAtEpochMillis),
+                            fromCache = snapshot.fromCache,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    )
+                }
+            },
+            onFailure = { failure ->
+                if (silent && isUnconfiguredRemoteError(failure)) {
+                    _uiState.update {
+                        it.copy(remoteRepeatHistoryState = it.remoteRepeatHistoryState.copy(isLoading = false))
+                    }
+                    return@fold
+                }
+                val message = KarsysErrorMapper.formatUserMessage(failure, timeZone)
+                _uiState.update {
+                    it.copy(
+                        remoteRepeatHistoryState = it.remoteRepeatHistoryState.copy(
+                            isLoading = false,
+                            errorMessage = if (silent) null else message
+                        ),
+                        toastMessage = if (silent) it.toastMessage else message,
+                        toastTone = if (silent) it.toastTone else ToastTone.ERROR
+                    )
+                }
+            }
+        )
+    }
+
+    private fun upsertRemoteOrder(orders: List<CustomerOrder>, order: CustomerOrder): List<CustomerOrder> {
+        val index = orders.indexOfFirst { it.publicId == order.publicId }
+        return if (index < 0) listOf(order) + orders else orders.toMutableList().also { it[index] = order }
+    }
+
+    private fun normalizeRepeatQuantity(raw: String): String {
+        val parsed = raw.trim().toBigDecimalOrNull() ?: return "1"
+        val coerced = if (parsed <= BigDecimal.ZERO) BigDecimal.ONE else parsed.stripTrailingZeros()
+        return coerced.toPlainString()
+    }
+
+    private fun isUnconfiguredRemoteError(failure: Throwable): Boolean {
+        return failure is IllegalStateException ||
+            (failure is KarsysNetworkException && failure.message.contains("no configurada", ignoreCase = true))
+    }
+
+    // =========================================================================
     // Autenticación y Sesión Cifrada en Jetpack DataStore
     // =========================================================================
 
@@ -1800,6 +2552,8 @@ class KarsysClientViewModel(
                 }
             }
         }
+        viewModelScope.launch { refreshRemoteOrdersInternal(silent = true) }
+        viewModelScope.launch { refreshRemotePurchaseHistoryInternal(silent = true) }
     }
 
     fun startProfileEdit() {
@@ -2105,7 +2859,12 @@ class KarsysClientViewModel(
                 profileForm = null,
                 quotesState = QuotesState(),
                 pendingQuotePublicId = null,
-                pendingQuotePartId = null
+                pendingQuotePartId = null,
+                remoteOrdersState = RemoteOrdersState(),
+                orderDetailState = null,
+                remoteRepeatHistoryState = RemoteRepeatHistoryState(),
+                repeatDraftCheckout = null,
+                quoteConvertCheckout = null
             )
         }
     }

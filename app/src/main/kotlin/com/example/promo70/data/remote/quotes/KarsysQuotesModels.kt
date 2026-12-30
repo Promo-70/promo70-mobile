@@ -21,6 +21,9 @@ data class SaleQuoteLineDto(
     val unitPriceVes: ScalarString,
     val subtotalUsd: ScalarString,
     val subtotalVes: ScalarString,
+    val taxPct: ScalarString = "0",
+    val taxAmountUsd: ScalarString = "0.00",
+    val taxAmountVes: ScalarString = "0.00",
     val product: QuoteProductRefDto
 )
 
@@ -34,6 +37,9 @@ data class SaleQuoteDto(
     val quoteExpired: Boolean? = null,
     val confirmedAt: String? = null,
     val exchangeRateVes: ScalarString,
+    val subtotalUsd: ScalarString = "",
+    val taxTotalUsd: ScalarString = "0.00",
+    val taxTotalVes: ScalarString = "0.00",
     val totalUsd: ScalarString,
     val totalVes: ScalarString,
     val saleLines: List<SaleQuoteLineDto> = emptyList()
@@ -80,6 +86,9 @@ fun SaleQuoteDto.toQuote(): Quote {
         exchangeRateVes = exchangeRateVes,
         totalUsd = totalUsd,
         totalVes = totalVes,
+        subtotalUsd = subtotalUsd.ifBlank { totalUsd },
+        taxTotalUsd = taxTotalUsd,
+        taxTotalVes = taxTotalVes,
         lines = saleLines.map { line ->
             QuoteLine(
                 productPublicId = line.product.publicId,
@@ -89,7 +98,10 @@ fun SaleQuoteDto.toQuote(): Quote {
                 unitPriceUsd = line.unitPriceUsd,
                 unitPriceVes = line.unitPriceVes,
                 subtotalUsd = line.subtotalUsd,
-                subtotalVes = line.subtotalVes
+                subtotalVes = line.subtotalVes,
+                taxPct = line.taxPct,
+                taxAmountUsd = line.taxAmountUsd,
+                taxAmountVes = line.taxAmountVes
             )
         }
     )

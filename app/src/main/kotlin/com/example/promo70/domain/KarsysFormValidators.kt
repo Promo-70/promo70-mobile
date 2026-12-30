@@ -19,6 +19,7 @@ object KarsysFormValidators {
     const val FIELD_EMAIL = "email"
     const val FIELD_PHONE = "phone"
     const val FIELD_ADDRESS = "address"
+    const val FIELD_AUTHORIZED_RECEIVER = "authorizedReceiver"
     const val FIELD_VARIANT = "variant"
     const val FIELD_PLATE = "plate"
     const val FIELD_SERVER_URL = "serverUrl"
@@ -27,6 +28,8 @@ object KarsysFormValidators {
     private const val MIN_NAME_LENGTH = 2
     private const val MIN_PASSWORD_LENGTH = 8
     private const val MIN_ADDRESS_LENGTH = 5
+    private const val MAX_ADDRESS_LENGTH = 500
+    private const val MAX_AUTHORIZED_RECEIVER_LENGTH = 150
     private const val MIN_PHONE_DIGITS = 7
     private const val MAX_PHONE_DIGITS = 15
 
@@ -161,6 +164,38 @@ object KarsysFormValidators {
                 FIELD_ADDRESS,
                 "La dirección debe tener al menos $MIN_ADDRESS_LENGTH caracteres."
             )
+            trimmed.length > MAX_ADDRESS_LENGTH -> put(
+                FIELD_ADDRESS,
+                "La dirección no puede superar $MAX_ADDRESS_LENGTH caracteres."
+            )
+        }
+    }
+
+    /**
+     * Valida dirección y receptor autorizado cuando un pedido en línea (`placeOrder`)
+     * se confirma con modalidad de despacho (`DELIVERY`, `GC-05`).
+     */
+    fun validateDeliveryDetails(
+        deliveryMode: DeliveryMode,
+        address: String,
+        authorizedReceiver: String
+    ): Map<String, String> = buildMap {
+        if (deliveryMode != DeliveryMode.DISPATCH) return@buildMap
+        putAll(validateDeliveryAddress(deliveryMode, address))
+        val trimmedReceiver = authorizedReceiver.trim()
+        when {
+            trimmedReceiver.isEmpty() -> put(
+                FIELD_AUTHORIZED_RECEIVER,
+                "Indica quién recibirá el pedido."
+            )
+            trimmedReceiver.length < MIN_NAME_LENGTH -> put(
+                FIELD_AUTHORIZED_RECEIVER,
+                "Ingresa el nombre completo de quien recibe."
+            )
+            trimmedReceiver.length > MAX_AUTHORIZED_RECEIVER_LENGTH -> put(
+                FIELD_AUTHORIZED_RECEIVER,
+                "El nombre del receptor no puede superar $MAX_AUTHORIZED_RECEIVER_LENGTH caracteres."
+            )
         }
     }
 
@@ -257,6 +292,17 @@ object KarsysFormValidators {
             "email", "contactemail" -> FIELD_EMAIL
             "phone", "telephone" -> FIELD_PHONE
             "address" -> FIELD_ADDRESS
+            else -> null
+        }
+    }
+
+    /**
+     * Normaliza el nombre de campo devuelto por el servidor en `placeOrder` (`VAL-001`).
+     */
+    fun normalizeOrderField(backendField: String?): String? {
+        return when (backendField?.trim()?.lowercase(Locale.ROOT)) {
+            "deliveryaddress", "address" -> FIELD_ADDRESS
+            "authorizedreceiver", "receiver" -> FIELD_AUTHORIZED_RECEIVER
             else -> null
         }
     }
